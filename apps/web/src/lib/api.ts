@@ -22,6 +22,20 @@ export function registerReLoginHandler(h: ReLoginModalHandler) {
   reLoginHandler = h;
 }
 
+/** Lệnh nào KHÔNG được treo chờ hộp "Đăng nhập lại", phải trả lỗi 401 về ngay.
+ *
+ * Sự cố 2026-12-07: đổi mật khẩu → phiên cũ bị thu hồi → mở lại trang, `/auth/me` ăn 401
+ * `AUTH_TOKEN_REVOKED`. Interceptor đem nó đi chờ hộp đăng nhập lại, nhưng hộp đó chỉ hiện khi
+ * ĐÃ có `user` — mà `user` lại chính là thứ `/auth/me` đang đi lấy. Hai bên chờ nhau mãi, màn
+ * "Đang xác thực..." đứng vĩnh viễn, không bao giờ chuyển sang /login.
+ * `/auth/me` thất bại phải để `AuthProvider` biết là chưa đăng nhập; `/auth/login` thất bại là
+ * sai mật khẩu, đem đi chờ đăng nhập lại cũng vô nghĩa. */
+export function boQuaHopDangNhapLai(url: string | undefined): boolean {
+  if (!url) return false;
+  const path = url.split('?')[0].replace(/\/+$/, '');
+  return path.endsWith('/auth/me') || path.endsWith('/auth/login');
+}
+
 api.interceptors.response.use(
   (res) => res,
   async (err: AxiosError<ErrorEnvelope>) => {
@@ -34,6 +48,7 @@ api.interceptors.response.use(
       reLoginHandler &&
       (code === 'AUTH_TOKEN_REVOKED' || code === 'AUTH_TOKEN_EXPIRED') &&
       err.config &&
+      !boQuaHopDangNhapLai(err.config.url) &&
       !(err.config as { _retried?: boolean })._retried
     ) {
       return new Promise((resolve, reject) => {
