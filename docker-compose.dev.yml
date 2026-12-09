@@ -146,6 +146,35 @@ services:
       - dev_frontend
     # KHÔNG expose port ra host — vào bằng https://dev.<domain> qua Caddy.
 
+  # MCP cho Claude (2026-12-08) — CHỈ ĐỌC số liệu quán qua API, xem apps/mcp/src/app.ts.
+  # Container riêng để lỗi/tải của MCP không chạm tới dev_api. Claude vào bằng
+  # https://mcp.dev.<domain> (Caddyfile.dev), MCP gọi API qua tên CONTAINER ordbl_dev_api
+  # — không phải tên service, cùng lý do ở đầu Caddyfile (Caddy nằm trên cả network prod lẫn dev).
+  dev_mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    container_name: ordbl_dev_mcp
+    restart: unless-stopped
+    environment:
+      MCP_PORT: 3002
+      MCP_PUBLIC_URL: https://mcp.dev.${DOMAIN}
+      # deploy-dev.sh tự sinh vào .env.dev nếu chưa có. Đổi giá trị = cắt MỌI kết nối Claude.
+      MCP_SECRET: ${MCP_SECRET:-}
+      API_URL: http://ordbl_dev_api:3001
+      # Phải nằm trong ALLOWED_ORIGIN của dev_api, không thì /auth/login trả 403 CSRF.
+      API_ORIGIN: https://admin.dev.${DOMAIN}
+      API_COOKIE_NAME: ${COOKIE_NAME:-ssp_token_dev}
+    depends_on:
+      - dev_api
+    # Trần cứng như Alloy ở prod: VPS 4GB, MCP không được tranh RAM với MySQL.
+    mem_limit: 160m
+    cpus: 0.3
+    logging: *default-logging
+    networks:
+      - dev_frontend
+    # KHÔNG expose port ra host — chỉ Caddy proxy vào.
+
 volumes:
   mysql_dev_data:
 

@@ -53,3 +53,29 @@ dev.__DOMAIN__, admin.dev.__DOMAIN__, menu.dev.__DOMAIN__ {
 
     encode zstd gzip
 }
+
+# ─── MCP cho Claude (2026-12-08): mcp.dev.<domain> ──────────────────────────
+# Block RIÊNG, không gộp vào block trên: upstream khác (ordbl_dev_mcp:3002, tên CONTAINER — xem
+# đầu Caddyfile của prod), và header khác: MCP trả JSON + một trang đăng nhập tự đặt CSP riêng,
+# không cần Permissions-Policy camera/vị trí của app quản lý.
+# Cert xin riêng theo tên → chưa có bản ghi DNS cho mcp.dev thì chỉ tên này lỗi, 3 tên trên vẫn chạy.
+mcp.dev.__DOMAIN__ {
+    log {
+        output stdout
+        format console
+    }
+
+    reverse_proxy ordbl_dev_mcp:3002 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        X-Robots-Tag "noindex, nofollow"
+    }
+
+    encode zstd gzip
+}
