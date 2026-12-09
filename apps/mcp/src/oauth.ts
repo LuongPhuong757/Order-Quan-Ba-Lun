@@ -228,10 +228,13 @@ export class QuanOAuthProvider implements OAuthServerProvider {
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     const data = this.sealer.unseal<TokenData>('access', token);
-    if (!data) throw new InvalidTokenError('Token không hợp lệ hoặc đã hết hạn');
+    // Câu lỗi của InvalidTokenError đi vào header WWW-Authenticate (SDK bearerAuth) — header chỉ
+    // nhận ASCII, chữ có dấu làm Node ném ERR_INVALID_CHAR → 500 thay vì 401, Claude không biết mà
+    // đăng nhập lại. Bắt được 2026-12-09 khi smoke test trên server dev. GIỮ KHÔNG DẤU.
+    if (!data) throw new InvalidTokenError('Token invalid or expired');
     // Hỏi API (cache 60s) để token chết NGAY khi chủ quán đổi mật khẩu, không đợi hết 1 giờ.
     const me = await this.api.me(data.jwt);
-    if (!me?.is_owner) throw new InvalidTokenError('Phiên đăng nhập quán đã hết — kết nối lại');
+    if (!me?.is_owner) throw new InvalidTokenError('Shop session ended (password changed?) - reconnect');
     const extra: McpAuthExtra = { jwt: data.jwt };
     return {
       token,
