@@ -24,6 +24,9 @@ COPY packages/schemas/package.json ./packages/schemas/
 # @order/utils là workspace dep của @order/api — thiếu manifest này thì
 # pnpm install --frozen-lockfile vỡ (lockfile có, cây file thì không).
 COPY packages/utils/package.json ./packages/utils/
+# apps/mcp (2026-12-08) có image riêng (Dockerfile.mcp) nhưng NẰM trong lockfile — thiếu manifest
+# là cây file lệch lockfile, cùng kiểu vỡ với @order/utils ở trên.
+COPY apps/mcp/package.json ./apps/mcp/
 
 # Install all deps (frozen lockfile → reproducible)
 RUN pnpm install --frozen-lockfile
@@ -70,6 +73,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json ./apps/api/
 COPY packages/schemas/package.json ./packages/schemas/
 COPY packages/utils/package.json ./packages/utils/
+COPY apps/mcp/package.json ./apps/mcp/
 
 # Install ONLY production deps cho api (skip web/shop - chỉ serve static).
 # `@order/api...` kéo theo workspace dep của nó (schemas + utils).
