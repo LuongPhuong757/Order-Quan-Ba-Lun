@@ -256,6 +256,12 @@ describe('MCP Quán Bà Lùn — luồng kết nối của Claude', () => {
     expect(((await r.json()) as { access_token: string }).access_token).toBeTruthy();
   });
 
+  it('token giả → 401 chứ không phải 500 (câu lỗi vào header phải là ASCII)', async () => {
+    const res = await mcp('gia-mao-123', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toContain('invalid_token');
+  });
+
   it('PKCE sai verifier → không đổi được token', async () => {
     const clientId = await register();
     const ok = await login(await openLoginPage(clientId), 'chu', 'dung');
