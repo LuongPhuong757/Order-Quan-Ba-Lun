@@ -27,6 +27,8 @@ import { Icon, type IconName } from '../components/ui/Icon.tsx';
 import { Sheet } from '../components/ui/Sheet.tsx';
 import { TimeFilter } from '../components/ui/TimeFilter.tsx';
 import { useIsPhone } from '../components/ui/use-is-phone.ts';
+import { kyMsCua } from '../lib/bieu-do-mon.ts';
+import { BieuDoMon } from './BieuDoMon.tsx';
 import './so-tien.css';
 import './thong-ke-ncc.css';
 import './so-no-ncc.css';
@@ -152,6 +154,12 @@ function DonCuaMon({ dish, range, kyNhan, onClose }: { dish: DishRow; range: Day
           <div><span>Số phần</span><b>{num(dish.qty)}</b></div>
           <div><span>Số đơn</span><b>{num(dish.orders)}</b></div>
         </div>
+        {/* Biểu đồ số phần (2026-12-08): cùng tham số món + kỳ với danh sách đơn ở dưới, nên tổng
+            các cột bằng đúng ô "Số phần" ngay trên. */}
+        <BieuDoMon
+          params={{ menu_item_id: dish.menu_item_id || undefined, name: dish.menu_item_id ? undefined : dish.name, ...thamSoKy(range) }}
+          ky={kyMsCua(range, Date.now())}
+        />
         {res === null ? (
           <p className="ck-het">Đang tải…</p>
         ) : res.items.length === 0 ? (
