@@ -696,6 +696,35 @@ button.secondary.mh-xuat { flex: none; min-height: var(--ds-h-control, 44px); he
 .mdb-od__st.badge--danger, .mdb-od__st.badge--neutral { color: var(--ds-ink-2); background: var(--ds-muted-bg, #f3f4f6); }
 .mdb-don__ghi { margin: 0; font-size: var(--ds-fs-label); color: var(--ds-ink-3); }
 
+/* Biểu đồ số phần của một món (BieuDoMon.tsx, 2026-12-08). Chỉ màu biểu đồ của bộ --ds:
+   cột trọn xanh ngọc, cột dở (đầu/cuối kỳ) xanh nhạt, cột 0 phần xám. Chữ dưới cột dùng ink-2
+   chứ không ink-3: chữ 13px xám nhạt trên nền trắng không đủ tương phản cho người lớn tuổi. */
+.bdmon { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--ds-line); border-radius: 12px; background: #fff; }
+.bdmon__head { display: flex; flex-direction: column; gap: 2px; }
+.bdmon__t { margin: 0; font-size: var(--ds-fs-body); font-weight: var(--ds-fw-strong); color: var(--ds-ink); }
+.bdmon__ghi { margin: 0; font-size: var(--ds-fs-label); color: var(--ds-ink-2); }
+.bdmon__tomtat { margin: 0; display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; background: var(--ds-muted-bg); font-size: var(--ds-fs-body2); line-height: 1.4; color: var(--ds-ink); }
+.bdmon__tomtat svg { flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--ds-accent); }
+.bdmon__tomtat.is-giam svg { color: var(--ds-warn); }
+/* Kỳ dài (30 ngày, Toàn bộ) có nhiều cột hơn bề ngang: vuốt ngang trong khung, không tràn tấm. */
+.bdmon__cuon { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.bdmon__hang { display: flex; align-items: flex-start; gap: 4px; padding-top: 4px; } /* căn ĐỈNH: cột có ghi chú 2 dòng cao hơn, căn đáy thì đáy thanh lệch nhau */
+.bdmon__cot { flex: 1 1 0; min-width: 30px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.bdmon__so { font-size: var(--ds-fs-label); font-weight: var(--ds-fw-num); font-variant-numeric: tabular-nums; color: var(--ds-ink); line-height: 1.2; }
+.bdmon__so.is-do { color: var(--ds-ink-2); }
+.bdmon__khung { height: 150px; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.bdmon__thanh { display: block; width: 100%; max-width: 40px; border-radius: 4px 4px 0 0; background: var(--ds-chart-1); }
+.bdmon__thanh.is-do { background: var(--ds-chart-2); }
+.bdmon__thanh.is-0 { background: var(--ds-chart-grid); }
+.bdmon__l1, .bdmon__l2, .bdmon__l3 { font-size: var(--ds-fs-label); line-height: 1.2; white-space: nowrap; }
+.bdmon__l1 { color: var(--ds-ink-2); }
+.bdmon__l2 { color: var(--ds-ink); font-weight: var(--ds-fw-strong); }
+.bdmon__l3 { color: var(--ds-ink-2); min-height: 16px; white-space: normal; text-align: center; max-width: 100%; } /* "chưa trọn" rộng hơn cột 30px: xuống dòng trong cột thay vì bị cắt */
+.bdmon__chuthich { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: var(--ds-fs-label); color: var(--ds-ink-2); }
+.bdmon__chuthich span { display: inline-flex; align-items: center; gap: 6px; }
+.bdmon__o { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--ds-chart-1); }
+.bdmon__o.is-do { background: var(--ds-chart-2); }
+
 @media (min-width: 768px) {
   .tk-kpis.mdb-kpis { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
   .tk-kpis.mdb-kpis .is-main { grid-column: auto; }

@@ -139,21 +139,7 @@ export class DishSalesService {
     page: number;
     size: number;
   } & KyLoc): Promise<{ items: DishOrderRow[]; total: number; page: number; page_size: number }> {
-    const base = () => {
-      const qb = this.itemRepo
-        .createQueryBuilder('i')
-        .innerJoin('orders', 'o', 'o.id = i.order_id')
-        .where('i.is_note = 0')
-        .andWhere('i.state IN (:...states)', { states: COOKED_ITEM_STATES });
-
-      if (opts.menu_item_id) qb.andWhere('i.menu_item_id = :mid', { mid: opts.menu_item_id });
-      // Món gõ tay gộp theo tên ở bảng ngoài, nên bung ra cũng phải lọc theo tên — và phải kèm
-      // `IS NULL`, nếu không nó vơ luôn các đơn của món cùng tên đang có trong menu.
-      else qb.andWhere('i.menu_item_id IS NULL AND i.menu_item_name = :nm', { nm: opts.name ?? '' });
-
-      apDungKy(qb, opts);
-      return qb;
-    };
+    const base = () => this.dongCuaMon(opts);
 
     // Một đơn có thể chứa cùng món ở NHIỀU DÒNG (khác ghi chú, hoặc gọi thêm lượt sau) — gộp
     // theo `order_id` để mỗi đơn đúng một dòng, giống cách `report()` đếm `COUNT(DISTINCT)`.
@@ -225,6 +211,49 @@ export class DishSalesService {
       page: opts.page,
       page_size: opts.size,
     };
+  }
+
+  /**
+   * Số phần của MỘT món theo TỪNG GIỜ trong kỳ — dữ liệu cho biểu đồ cột khi bấm vào tên món
+   * (2026-12-08).
+   *
+   * Trả theo giờ chứ không chia sẵn ngày/ca/tuần: cách chia đổi theo độ dài kỳ (ca → theo giờ,
+   * ≤ 60 ngày → theo ca 12h trưa, dài hơn → theo tuần), và ca của quán ĐÊM thì vắt qua 0h nên
+   * không gom bằng `DATE()` được. Giờ là mẫu số chung nhỏ nhất của cả ba — màn hình tự gom
+   * (`bieu-do-mon.ts` phía web, có test). Toàn bộ lịch sử cũng chỉ vài nghìn giờ có bán.
+   *
+   * Cùng `dongCuaMon` với `ordersForDish` — cùng trạng thái món, cùng mốc kỳ — nên tổng các cột
+   * luôn bằng cột "Số phần" của bảng ngoài.
+   */
+  async seriesForDish(
+    opts: { menu_item_id?: string; name?: string } & KyLoc,
+  ): Promise<{ items: Array<{ h_ms: number; qty: number }> }> {
+    const rows = await this.dongCuaMon(opts)
+      // Cùng mốc `COALESCE(closed_at, opened_at)` mà `apDungKy` lọc — cột phải rơi đúng vào kỳ
+      // đã lọc ra nó. `UNIX_TIMESTAMP` cùng cách `ordersForDish` đọc `opened_ms`.
+      .select('FLOOR(UNIX_TIMESTAMP(COALESCE(o.closed_at, o.opened_at)) / 3600)', 'h')
+      .addSelect('SUM(i.qty)', 'qty')
+      .groupBy('h')
+      .orderBy('h', 'ASC')
+      .getRawMany<{ h: string; qty: string }>();
+    return { items: rows.map((r) => ({ h_ms: Number(r.h) * 3_600_000, qty: Number(r.qty) || 0 })) };
+  }
+
+  /** Các dòng món ĐÃ NẤU của một món trong kỳ — gốc chung của bảng đơn và biểu đồ. */
+  private dongCuaMon(opts: { menu_item_id?: string; name?: string } & KyLoc) {
+    const qb = this.itemRepo
+      .createQueryBuilder('i')
+      .innerJoin('orders', 'o', 'o.id = i.order_id')
+      .where('i.is_note = 0')
+      .andWhere('i.state IN (:...states)', { states: COOKED_ITEM_STATES });
+
+    if (opts.menu_item_id) qb.andWhere('i.menu_item_id = :mid', { mid: opts.menu_item_id });
+    // Món gõ tay gộp theo tên ở bảng ngoài, nên bung ra cũng phải lọc theo tên — và phải kèm
+    // `IS NULL`, nếu không nó vơ luôn các đơn của món cùng tên đang có trong menu.
+    else qb.andWhere('i.menu_item_id IS NULL AND i.menu_item_name = :nm', { nm: opts.name ?? '' });
+
+    apDungKy(qb, opts);
+    return qb;
   }
 }
 

@@ -37,6 +37,22 @@ export class DishSalesController {
    *
    * `menu_item_id` cho món trong menu; `name` chỉ dùng cho món gõ tay (không có id).
    */
+  /** GET /dish-sales/series?menu_item_id=&name=&from=&to=  (hoặc start_ms/end_ms)
+   *
+   * Số phần của một món theo từng giờ — biểu đồ cột trong phần bung ra. Cùng tham số món và
+   * kỳ với `/dish-sales/orders`.
+   */
+  @Get('series')
+  async series(@Query() q: Record<string, string>) {
+    return {
+      data: await this.svc.seriesForDish({
+        menu_item_id: q.menu_item_id || undefined,
+        name: q.name || undefined,
+        ...docKy(q),
+      }),
+    };
+  }
+
   @Get('orders')
   async orders(@Query() q: Record<string, string>) {
     const page = Math.max(1, Number(q.page) || 1);
