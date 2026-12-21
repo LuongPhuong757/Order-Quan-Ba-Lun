@@ -16,7 +16,7 @@ của quán → trả số **của đúng lúc hỏi**.
 | D-02 | Lấy dữ liệu **qua API NestJS**, không đọc thẳng MySQL | Số khớp 100% màn admin (quy đổi g/KG, đơn huỷ, nợ…); quyền của API vẫn có hiệu lực |
 | D-03 | **Chỉ đọc** — không có tool nào POST/PATCH/DELETE | Rủi ro ≈ 0. Muốn thêm tool ghi phải bàn lại từ đầu |
 | D-04 | Phạm vi: bán hàng, đơn online + gọi món tại bàn, NCC/kho/giá vốn, menu + nhật ký thao tác | Chủ quán chọn đủ 4 nhóm |
-| D-05 | Chỉ **1 người dùng**: tài khoản `is_owner` | "Chỉ mình tôi" — nhân viên đăng nhập bị từ chối |
+| D-05 | **Mọi tài khoản** của quán đăng nhập được (đổi 2026-12-21; trước chỉ `is_owner`) | Chủ quán chốt. MCP gọi API bằng JWT của chính người đó → guard vai trò của API vẫn áp dụng; vẫn chỉ đọc |
 | D-06 | Đăng nhập **OAuth** bằng tài khoản app (không dùng link bí mật) | Thu hồi được; lộ link không lộ dữ liệu |
 | D-07 | **App riêng** `apps/mcp`, container riêng | MCP lỗi/quá tải không chạm POS giờ cao điểm |
 | D-08 | **Che** SĐT (`090****567`, cả SĐT lẫn trong ghi chú), địa chỉ chỉ từ phường/xã; **bỏ** `order_token`, toạ độ (`*_lat/_lng`, link bản đồ), STK ngân hàng, IP, mật khẩu | "Che bớt" |
@@ -50,7 +50,6 @@ khớp `SHIFT_START_HOUR` của `apps/web/src/lib/date-range.ts` — đổi mộ
 ```
 Claude ─/register─▶ client_id = thông tin client ĐÃ NIÊM PHONG (AES-256-GCM)
        ─/authorize─▶ trang đăng nhập (chữ to) ─POST /oauth/login─▶ API /auth/login (kèm Origin)
-                     không phải chủ quán → từ chối
        ◀── redirect ?code= (niêm phong JWT + PKCE, 5 phút, dùng 1 lần)
        ─/token─▶ access token (1 giờ) + refresh token (30 ngày, xoay vòng)
        ─/mcp (Bearer)─▶ mỗi lượt hỏi /auth/me (cache 60s) → token chết ngay khi đổi mật khẩu
@@ -61,10 +60,10 @@ Claude ─/register─▶ client_id = thông tin client ĐÃ NIÊM PHONG (AES-25
   loopback `http://localhost|127.0.0.1|[::1]:<cổng>`. Anthropic đổi URL callback → sửa `CLAUDE_CALLBACKS`.
 - Trang đăng nhập hiện đích suy từ redirect_uri, KHÔNG hiện `client_name` tự khai.
 - Gõ sai: trần 10 lần/15 phút theo IP (IPv6 gộp /64), 5 lần/15 phút theo tên đăng nhập, 30 lần/giờ
-  cả máy chủ. Nhân viên gõ đúng mật khẩu nhận cùng câu lỗi với người gõ sai.
+  cả máy chủ. "Không có tài khoản" và "sai mật khẩu" nhận cùng một câu.
 - Một lần đăng nhập sống tối đa **90 ngày** dù refresh bao nhiêu lần.
 
-**Cắt kết nối Claude:** đổi mật khẩu tài khoản chủ quán trên app (chậm nhất 60 giây), hoặc đổi
+**Cắt kết nối Claude:** đổi mật khẩu tài khoản đó trên app (chậm nhất 60 giây), hoặc đổi
 `MCP_SECRET` (cắt mọi kết nối). Không có nút thu hồi từng token, vì token không được lưu ở đâu.
 
 Server dev có `JWT_LIFETIME_DAYS=7` → trên dev, cứ 7 ngày Claude bắt đăng nhập lại. Prod là 3650.

@@ -68,7 +68,7 @@ export function renderLoginPage(p: LoginPageProps): string {
     <input id="p" name="password" type="password" autocomplete="current-password" required>
     <button type="submit">Đăng nhập và kết nối</button>
   </form>
-  <p class="note">Chỉ tài khoản chủ quán kết nối được. Muốn cắt kết nối: đổi mật khẩu trên app quán.</p>
+  <p class="note">Dùng tài khoản của quán. Claude chỉ XEM được số liệu, không sửa được gì. Muốn cắt kết nối: đổi mật khẩu trên app quán.</p>
 </main>
 </body>
 </html>`;

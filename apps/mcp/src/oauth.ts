@@ -4,7 +4,7 @@
 //   1. Claude tự đăng ký client (/register) → client_id = thông tin client ĐÃ NIÊM PHONG.
 //   2. /authorize → `authorize()` dưới đây vẽ trang đăng nhập, mang theo gói `pending`.
 //   3. Chủ quán gõ mật khẩu → POST /oauth/login → gọi /auth/login của API → lấy JWT.
-//      Không phải chủ quán → từ chối (user chốt "chỉ mình tôi" dùng).
+//      Mọi tài khoản của quán đều vào được (2026-12-21; trước chỉ chủ quán).
 //   4. Chuyển về Claude kèm `code` (niêm phong JWT + PKCE, sống 5 phút, dùng 1 lần).
 //   5. /token đổi code → access token (1 giờ) + refresh token (30 ngày, xoay vòng).
 //
@@ -162,18 +162,16 @@ export class QuanOAuthProvider implements OAuthServerProvider {
       this.failByIp.record(ip, now);
       this.failByUser.record(user, now);
       this.failGlobal.record('*', now);
-      // Cùng một câu cho "sai mật khẩu" và "đúng mật khẩu nhưng là nhân viên": nói khác nhau là
-      // cho kẻ dò biết mật khẩu nhân viên nào đúng. Log nội bộ vẫn phân biệt được qua API.
-      again('Sai tên đăng nhập, mật khẩu, hoặc tài khoản không phải chủ quán.');
+      // Một câu chung cho "không có tài khoản" và "sai mật khẩu" — không cho kẻ dò biết tên nào có thật.
+      again('Sai tên đăng nhập hoặc mật khẩu.');
     };
 
     let jwt: string;
     try {
+      // 2026-12-21 chủ quán chốt: MỌI tài khoản của quán đăng nhập được (trước chỉ chủ quán — D-05 cũ).
+      // Mỗi người chỉ xem được thứ quyền của mình cho phép: MCP gọi API bằng chính JWT người đó,
+      // guard theo vai trò của API vẫn chặn như trên app. MCP vẫn CHỈ ĐỌC.
       const r = await this.api.login(username, password);
-      if (!r.isOwner) {
-        failed();
-        return;
-      }
       jwt = r.jwt;
     } catch (err) {
       if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
@@ -222,7 +220,7 @@ export class QuanOAuthProvider implements OAuthServerProvider {
       throw new InvalidGrantError('Đã kết nối quá 90 ngày — đăng nhập lại cho chắc');
     }
     const me = await this.api.me(data.jwt);
-    if (!me?.is_owner) throw new InvalidGrantError('Tài khoản đã đổi mật khẩu hoặc không còn là chủ quán — đăng nhập lại');
+    if (!me) throw new InvalidGrantError('Tài khoản đã đổi mật khẩu hoặc bị khoá — đăng nhập lại');
     return this.issueTokens(data.cid, data.jwt, data.at);
   }
 
@@ -232,9 +230,9 @@ export class QuanOAuthProvider implements OAuthServerProvider {
     // nhận ASCII, chữ có dấu làm Node ném ERR_INVALID_CHAR → 500 thay vì 401, Claude không biết mà
     // đăng nhập lại. Bắt được 2026-12-09 khi smoke test trên server dev. GIỮ KHÔNG DẤU.
     if (!data) throw new InvalidTokenError('Token invalid or expired');
-    // Hỏi API (cache 60s) để token chết NGAY khi chủ quán đổi mật khẩu, không đợi hết 1 giờ.
+    // Hỏi API (cache 60s) để token chết NGAY khi người đó đổi mật khẩu, không đợi hết 1 giờ.
     const me = await this.api.me(data.jwt);
-    if (!me?.is_owner) throw new InvalidTokenError('Shop session ended (password changed?) - reconnect');
+    if (!me) throw new InvalidTokenError('Shop session ended (password changed?) - reconnect');
     const extra: McpAuthExtra = { jwt: data.jwt };
     return {
       token,
