@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, NotFoundException, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, NotFoundException, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -324,7 +324,7 @@ export class BankLedgerController {
     @Body() body: { order_id?: unknown },
     @Req() req: Request,
   ): Promise<ApiOk<{ bank_txn_id: string; order_id: string; amount: number; table: string }>> {
-    await this.chanNgoaiQuan(id, req);
+    await this.chanDaGan(id, req, 'stray');
     const orderId = typeof body?.order_id === 'string' ? body.order_id.trim() : '';
     return apiOk(
       await this.links.assign(id, orderId, { id: req.user?.sub ?? null, name: req.user?.full_name ?? null }),
@@ -353,7 +353,7 @@ export class BankLedgerController {
     @Body() body: { supplier_payment_id?: unknown },
     @Req() req: Request,
   ): Promise<ApiOk<{ bank_txn_id: string; supplier_payment_id: string }>> {
-    await this.chanNgoaiQuan(id, req);
+    await this.chanDaGan(id, req, 'unsure');
     const pid = typeof body?.supplier_payment_id === 'string' ? body.supplier_payment_id.trim() : '';
     return apiOk(await this.classes.assignNcc(id, pid, byOf(req)));
   }
@@ -397,6 +397,28 @@ export class BankLedgerController {
     const n = await this.txns.createQueryBuilder('t').where('t.id = :id', { id }).andWhere(OUTSIDE_SQL).getCount();
     if (n > 0) {
       throw new NotFoundException({ code: 'BANK_TXN_HIDDEN', message: 'Không tìm thấy khoản tiền này.' });
+    }
+  }
+
+  /**
+   * Report chỉ được map khoản CHƯA GÁN (chủ quán chốt 2026-12-21): tiền vào phải đang "Chưa khớp"
+   * (`stray`), tiền ra phải đang "Chưa rõ" (`unsure`). Khoản đã gán — kể cả máy tự khớp, kể cả do
+   * chính report gán nhầm — chỉ admin gỡ/đổi; DELETE thì `read-only-role.ts` đã chặn từ cổng.
+   * Kiểm ở đây vì POST gán lên khoản đã gán là một cách "đổi" mapping mà không cần gỡ.
+   */
+  private async chanDaGan(id: string, req: Request, choPhep: LedgerBucket): Promise<void> {
+    await this.chanNgoaiQuan(id, req);
+    if (!anNgoaiQuan(req)) return;
+    const r = await this.txns
+      .createQueryBuilder('t')
+      .select(BUCKET_SQL, 'bucket')
+      .where('t.id = :id', { id })
+      .getRawOne<{ bucket: LedgerBucket }>();
+    if (r && r.bucket !== choPhep) {
+      throw new ForbiddenException({
+        code: 'BANK_TXN_LOCKED',
+        message: 'Khoản này đã được gán. Muốn gỡ hoặc đổi, nhờ admin.',
+      });
     }
   }
 
