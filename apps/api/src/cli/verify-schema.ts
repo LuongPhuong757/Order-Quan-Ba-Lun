@@ -177,6 +177,8 @@ const CHECKS: TableCheck[] = [
       'paid_from_label',
       'created_by_user_id',
       'created_by_name',
+      // Nháp chờ duyệt (2026-12-21) — thiếu cột này thì mọi câu tính công nợ gãy.
+      'status',
     ],
   },
   {

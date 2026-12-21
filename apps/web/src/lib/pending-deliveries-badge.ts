@@ -1,4 +1,4 @@
-// Badge số PHIẾU NHẬP CHỜ DUYỆT trên mục "NCC" ở nav admin (2026-10-23).
+// Badge số PHIẾU NHẬP + LẦN TRẢ TIỀN CHỜ DUYỆT trên mục "NCC" ở nav admin (2026-10-23, trả tiền 2026-12-21).
 //
 // Sinh ra cùng lúc với phiếu nháp của role Báo cáo: người nhận hàng lập phiếu xong là hết việc
 // của họ, còn phiếu chỉ vào kho và công nợ khi admin bấm Duyệt. Không có con số này thì phiếu
@@ -14,9 +14,15 @@ import { createNavBadgeCount, useNavBadgeCount } from './nav-badge-count.ts';
 const PENDING_DELIVERIES_POLL_MS = 60_000;
 
 export const pendingDeliveriesStore = createNavBadgeCount({
+  // Cộng cả LẦN TRẢ TIỀN NHÁP (2026-12-21, chủ quán chốt gộp vào một số đỏ): cả hai đều là "việc
+  // role Báo cáo gửi lên, admin phải duyệt". Mỗi tab bên trong (Phiếu nhập / Chuyển khoản NCC) tự
+  // hiện số riêng để biết việc nằm ở đâu. Hai câu COUNT chạy song song.
   fetchCount: async () => {
-    const res = await api.get<{ data: { count: number } }>('/supplier-deliveries/pending-count');
-    return res.data.data.count;
+    const [phieu, tra] = await Promise.all([
+      api.get<{ data: { count: number } }>('/supplier-deliveries/pending-count'),
+      api.get<{ data: { count: number } }>('/suppliers/payments/pending-count'),
+    ]);
+    return phieu.data.data.count + tra.data.data.count;
   },
   pollMs: PENDING_DELIVERIES_POLL_MS,
 });

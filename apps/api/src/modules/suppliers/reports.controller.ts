@@ -124,6 +124,8 @@ export class ReportsController {
       // đây là màn ĐỌC, lọc hụt chỉ là hiện nhiều hơn.
       method: q.method === 'CASH' || q.method === 'TRANSFER' ? q.method : undefined,
       account_id: q.account_id || undefined,
+      // Tab "Chuyển khoản NCC" xin RIÊNG danh sách nháp chờ duyệt (2026-12-21); mặc định loại nháp.
+      pending: q.pending === 'only' ? 'only' : undefined,
     });
     return { data: { items } };
   }

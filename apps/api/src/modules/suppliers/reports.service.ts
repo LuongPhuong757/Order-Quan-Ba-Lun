@@ -561,7 +561,9 @@ export class ReportsService {
     const paidQb = this.paymentRepo
       .createQueryBuilder('p')
       .select('p.paid_on', 'day')
-      .addSelect('SUM(p.amount)', 'amount');
+      .addSelect('SUM(p.amount)', 'amount')
+      // Nháp chưa duyệt chưa trừ nợ — cùng luật với `PaymentsService.balances` (2026-12-21).
+      .where("p.status = 'CONFIRMED'");
     if (sid) paidQb.andWhere('p.supplier_id = :sid', { sid });
     if (opts.from) paidQb.andWhere('p.paid_on >= :from', { from: opts.from });
     if (opts.to) paidQb.andWhere('p.paid_on <= :to', { to: opts.to });
@@ -587,7 +589,8 @@ export class ReportsService {
       const traTruocQb = this.paymentRepo
         .createQueryBuilder('p')
         .select('COALESCE(SUM(p.amount), 0)', 'v')
-        .where('p.paid_on < :from', { from: opts.from });
+        .where('p.paid_on < :from', { from: opts.from })
+        .andWhere("p.status = 'CONFIRMED'");
       if (sid) traTruocQb.andWhere('p.supplier_id = :sid', { sid });
 
       const [muaTruoc, traTruoc] = await Promise.all([
@@ -710,6 +713,10 @@ export class ReportsService {
     method?: 'CASH' | 'TRANSFER';
     /** Lọc theo tài khoản nguồn (`paid_from_account_id`). */
     account_id?: string;
+    /** `'only'` = CHỈ lần trả NHÁP đang chờ duyệt (2026-12-21) — tab "Chuyển khoản NCC" xin riêng,
+     *  KHÔNG cắt theo kỳ: nháp ghi từ tuần trước vẫn phải hiện ra để duyệt dù đang xem "Hôm nay".
+     *  Bỏ trống = chỉ lần trả đã vào sổ — tab Thống kê cộng danh sách này thành "đã trả". */
+    pending?: 'only';
   }): Promise<PaymentStatRow[]> {
     const qb = this.paymentRepo
       .createQueryBuilder('p')
@@ -725,12 +732,23 @@ export class ReportsService {
         'p.paid_from_label AS paid_from_label',
         'p.note AS note',
         'p.created_by_name AS created_by_name',
+        // Màn "Chuyển khoản NCC" là chỗ DUYỆT nháp (2026-12-21) nên danh sách gồm cả nháp, kèm
+        // trạng thái + người ghi để màn hình tách riêng và loại khỏi các con số tổng.
+        'p.status AS status',
+        'p.created_by_user_id AS created_by_user_id',
+        // Sổ webhook đã khớp một khoản tiền RA với lần trả này chưa — "đã thấy tiền ra ngân hàng",
+        // để admin duyệt nháp chuyển khoản cho yên tâm. COLLATE: cùng lý do `bank-ledger-sql.ts`
+        // (hai bảng khác collation, so thẳng thì MySQL báo lỗi trộn collation).
+        `EXISTS (SELECT 1 FROM bank_txn_classes c
+           WHERE c.kind = 'NCC'
+             AND c.supplier_payment_id COLLATE utf8mb4_unicode_ci = p.id COLLATE utf8mb4_unicode_ci) AS bank_matched`,
       ]);
     if (opts.supplier_id) qb.andWhere('p.supplier_id = :sid', { sid: opts.supplier_id });
     if (opts.from) qb.andWhere('p.paid_on >= :from', { from: opts.from });
     if (opts.to) qb.andWhere('p.paid_on <= :to', { to: opts.to });
     if (opts.method) qb.andWhere('p.method = :method', { method: opts.method });
     if (opts.account_id) qb.andWhere('p.paid_from_account_id = :acc', { acc: opts.account_id });
+    qb.andWhere('p.status = :st', { st: opts.pending === 'only' ? 'PENDING_REVIEW' : 'CONFIRMED' });
 
     const raw = await qb
       .orderBy('p.paid_on', 'DESC')
@@ -748,6 +766,9 @@ export class ReportsService {
       paid_from_label: r.paid_from_label ? String(r.paid_from_label) : null,
       note: r.note === null || r.note === undefined ? null : String(r.note),
       created_by_name: String(r.created_by_name ?? ''),
+      status: r.status === 'PENDING_REVIEW' ? ('PENDING_REVIEW' as const) : ('CONFIRMED' as const),
+      created_by_user_id: r.created_by_user_id ? String(r.created_by_user_id) : null,
+      bank_matched: Number(r.bank_matched) === 1,
     }));
   }
 
@@ -812,6 +833,8 @@ export class ReportsService {
       .createQueryBuilder('p')
       .select(['p.paid_on AS paid_on', 'p.amount AS amount'])
       .where("p.method = 'TRANSFER'")
+      // Nháp chưa duyệt chưa tính là tiền đã chi (2026-12-21) — cùng luật với công nợ.
+      .andWhere("p.status = 'CONFIRMED'")
       .andWhere('p.paid_from_account_id = :acc', { acc: accountId });
     if (opts.from) raQb.andWhere('p.paid_on >= :from', { from: opts.from });
     if (opts.to) raQb.andWhere('p.paid_on <= :to', { to: opts.to });
@@ -843,6 +866,11 @@ export type PaymentStatRow = {
   note: string | null;
   /** Tên người ghi phiếu chi, đã snapshot lúc ghi — nhân viên nghỉ việc vẫn đọc được. */
   created_by_name: string;
+  /** `PENDING_REVIEW` = nháp của role Báo cáo, chỉ có khi gọi kèm `pending=only`. */
+  status: 'CONFIRMED' | 'PENDING_REVIEW';
+  created_by_user_id: string | null;
+  /** Sổ webhook đã khớp một khoản tiền ra ngân hàng với lần trả này. */
+  bank_matched: boolean;
 };
 
 /** Cột DATE về từ mysql2 lúc là `Date`, lúc là chuỗi tuỳ hàm gộp — ép về 'YYYY-MM-DD' một chỗ. */

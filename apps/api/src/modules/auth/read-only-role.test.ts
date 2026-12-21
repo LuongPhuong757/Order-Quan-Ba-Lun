@@ -65,9 +65,23 @@ describe('isBlockedWrite — chặn ghi cho role Báo cáo', () => {
     // Mẫu `:id` không được nuốt thêm một tầng đường dẫn.
     expect(isBlockedWrite('report', 'PUT', '/supplier-deliveries/d1/confirm')).toBe(true);
     expect(isBlockedWrite('report', 'DELETE', '/supplier-deliveries/d1')).toBe(true);
-    // Trả tiền NCC, sửa NCC vẫn cấm.
+    // Sửa NCC vẫn cấm.
     expect(isBlockedWrite('report', 'POST', '/supplier-payments')).toBe(true);
     expect(isBlockedWrite('report', 'PATCH', '/suppliers/s1')).toBe(true);
+  });
+
+  it('role report: được ghi lần trả tiền NCC NHÁP (2026-12-21), KHÔNG được duyệt', () => {
+    // Ghi / sửa / huỷ nháp — luật "nháp của mình, còn chờ duyệt" nằm ở PaymentsService.
+    expect(isBlockedWrite('report', 'POST', '/suppliers/s1/payments')).toBe(false);
+    expect(isBlockedWrite('report', 'PUT', '/suppliers/payments/p1')).toBe(false);
+    expect(isBlockedWrite('report', 'DELETE', '/suppliers/payments/p1')).toBe(false);
+    // Duyệt = trừ tiền vào công nợ — việc của admin.
+    expect(isBlockedWrite('report', 'POST', '/suppliers/payments/p1/approve')).toBe(true);
+    // Mẫu `:id` không nuốt sang các đường ghi khác của NCC.
+    expect(isBlockedWrite('report', 'PUT', '/suppliers/s1/opening-balance')).toBe(true);
+    expect(isBlockedWrite('report', 'PUT', '/suppliers/s1/account')).toBe(true);
+    expect(isBlockedWrite('report', 'POST', '/suppliers/s1/payments/x')).toBe(true);
+    expect(isBlockedWrite('report', 'DELETE', '/suppliers/s1')).toBe(true);
   });
 
   it('role khác không bị đụng tới', () => {

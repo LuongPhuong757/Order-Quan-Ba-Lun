@@ -185,6 +185,18 @@ button.chart-card__info[aria-expanded="true"] { border-color: var(--teal-700); c
 .ck-tool { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .ck-seg { display: flex; gap: 4px; padding: 4px; background: #e5e7eb; border-radius: 12px; flex: 1 1 100%; min-width: 0; }
 .ck-het { margin: 8px 0 0; text-align: center; font-size: var(--ds-fs-body2); color: var(--ds-ink-3); }
+/* Khối lần trả NHÁP chờ duyệt (2026-12-21) — cùng màu cam "việc cần xử lý" với khối phiếu nháp ở
+   chi tiết NCC (`.ct-nhap`, so-no-ncc.css). Đứng trên dải số của tab Chuyển khoản. */
+.ck-cho {
+  background: var(--orange-50); border: 1px solid var(--orange-200); border-radius: 14px;
+  padding: 0 0 8px; margin-bottom: 12px;
+}
+.ck-cho__t {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 14px;
+  font-weight: 700; color: var(--orange-700);
+}
+.ck-cho__t small { font-weight: 500; color: var(--ds-ink-2); font-size: var(--ds-fs-label); }
+.ck-cho .ck-list { margin: 0 8px; }
 .ck .ck-seg button {
   /* Rộng THEO CHỮ (không chia đều cứng): chia đều thì "🏛 Chuyển khoản 18" vừa khít 149px, icon và
      số dính sát viền (chủ quán báo 2026-11-12). */
@@ -227,6 +239,8 @@ button.chart-card__info[aria-expanded="true"] { border-color: var(--teal-700); c
 .ck-sheet dt { color: var(--ds-ink-2); }
 .ck-sheet dd { margin: 0; color: var(--ds-ink); overflow-wrap: anywhere; }
 .ck-sheet button.ds-btn--primary { width: 100%; }
+/* Nút "Sửa nháp" đứng dưới nút Duyệt (2026-12-21) — cùng bề rộng cho dễ bấm. */
+.ck-sheet button.ds-btn { width: 100%; margin-top: 8px; }
 .ck-sheet button.ck-xoa, button.ck-xoa { /* dùng cả ở hộp Sửa NCC */
   width: 100%; height: var(--ds-h-control); min-height: var(--ds-h-control); border-radius: 8px;
   background: #fff; color: var(--ds-danger); border: 1px solid #fecaca; font-size: var(--ds-fs-body); font-weight: 600;
