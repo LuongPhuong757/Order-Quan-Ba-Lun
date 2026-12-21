@@ -1,0 +1,48 @@
+# Image RIÊNG cho MCP (apps/mcp) — tách khỏi Dockerfile của API có chủ đích:
+#   - Sửa MCP không bắt build lại API + 2 frontend (vài phút), và ngược lại.
+#   - MCP không cần sharp/canvas/font của API → image nhỏ, khởi động nhanh.
+#
+# Node ghi cứng cùng bản vá với Dockerfile chính (xem đầu file đó vì sao không dùng tag trần).
+# Đổi bản Node thì đổi CẢ HAI Dockerfile.
+
+FROM node:24.22.1-alpine AS deps
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@latest --activate
+# Chép ĐỦ manifest của mọi workspace, không chỉ apps/mcp: lockfile liệt kê tất cả importer,
+# thiếu manifest nào là `--frozen-lockfile` có thể vỡ (đã dính với @order/utils ở Dockerfile chính).
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json ./apps/api/
+COPY apps/web/package.json ./apps/web/
+COPY apps/shop/package.json ./apps/shop/
+COPY apps/mcp/package.json ./apps/mcp/
+COPY packages/schemas/package.json ./packages/schemas/
+COPY packages/utils/package.json ./packages/utils/
+RUN pnpm install --frozen-lockfile --filter @order/mcp...
+
+FROM node:24.22.1-alpine AS builder
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@latest --activate
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/apps/mcp/node_modules ./apps/mcp/node_modules
+COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
+COPY apps/mcp ./apps/mcp
+RUN pnpm --filter @order/mcp build
+
+FROM node:24.22.1-alpine AS runtime
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@latest --activate
+ENV NODE_ENV=production
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json ./apps/api/
+COPY apps/web/package.json ./apps/web/
+COPY apps/shop/package.json ./apps/shop/
+COPY apps/mcp/package.json ./apps/mcp/
+COPY packages/schemas/package.json ./packages/schemas/
+COPY packages/utils/package.json ./packages/utils/
+RUN pnpm install --frozen-lockfile --prod --filter @order/mcp...
+COPY --from=builder /app/apps/mcp/dist ./apps/mcp/dist
+WORKDIR /app/apps/mcp
+# Không chạy bằng root: MCP chỉ đọc API qua HTTP, không cần quyền gì trong container.
+USER node
+EXPOSE 3002
+CMD ["node", "dist/main.js"]

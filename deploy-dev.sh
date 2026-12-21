@@ -83,7 +83,7 @@ DOMAIN="\$(envget DOMAIN)"
 # tên chưa có DNS không kéo theo tên kia: có tên nào phân giải được thì cứ bật, chỉ cảnh
 # báo tên còn thiếu. Không tên nào phân giải được thì bỏ qua hẳn, chưa có gì để phục vụ.
 MISSING=""; RESOLVED=""
-for H in "dev.\$DOMAIN" "admin.dev.\$DOMAIN" "menu.dev.\$DOMAIN"; do
+for H in "dev.\$DOMAIN" "admin.dev.\$DOMAIN" "menu.dev.\$DOMAIN" "mcp.dev.\$DOMAIN"; do
   if getent hosts "\$H" >/dev/null 2>&1; then RESOLVED="\$RESOLVED \$H"; else MISSING="\$MISSING \$H"; fi
 done
 if [ -z "\$RESOLVED" ] && [ -z "\${ORDBL_FORCE_CADDY:-}" ]; then
@@ -181,6 +181,7 @@ SETUP_ALLOWED_IP=127.0.0.1
 IP_HASH_SALT=\$(openssl rand -base64 32 | tr -d /=+ | cut -c1-32)
 SMS_DRIVER=console
 OTP_CHANNEL=log
+MCP_SECRET=\$(openssl rand -base64 48 | tr -d /=+ | cut -c1-48)
 ENVEOF
   chmod 600 .env.dev
   echo '[dev] ✓ đã sinh .env.dev (secrets random, KHÁC prod)'
@@ -188,7 +189,7 @@ ENVEOF
 fi"
     echo
     echo "✅ Xong bước init. Tiếp theo:"
-    echo "   1. Tạo 2 bản ghi A trỏ về IP VPS:  dev.<domain>  và  admin.dev.<domain>"
+    echo "   1. Tạo bản ghi A trỏ về IP VPS:  dev.<domain>, admin.dev.<domain>, menu.dev.<domain>, mcp.dev.<domain>"
     echo "   2. Đợi DNS phân giải xong:  dig +short A dev.<domain>"
     echo "   3. git push origin $DEV_BRANCH_DEFAULT   (nhánh phải có trên GitHub)"
     echo "   4. ./deploy-dev.sh"
@@ -309,6 +310,18 @@ if [ -n \"\$OLD\" ] && [ \"\$OLD\" != 'dev_api' ]; then
   docker ps -a --filter name=ordbl_dev_ --format '  {{.Names}} {{.Status}}'
 else
   echo '[dev] = tên service đã khớp, không cần dọn'
+fi"
+
+    # MCP cho Claude (2026-12-08): .env.dev sinh TRƯỚC ngày có MCP thì thiếu MCP_SECRET → container
+    # dev_mcp chết ngay lúc khởi động. Sinh bù đúng một lần, không bao giờ ghi đè: đổi khoá là cắt
+    # mọi kết nối Claude đang có. Không in giá trị ra log.
+    rrun "set -euo pipefail
+cd $DEV_PATH
+if grep -q '^MCP_SECRET=' .env.dev; then
+  echo '[dev] = MCP_SECRET đã có'
+else
+  echo \"MCP_SECRET=\$(openssl rand -base64 48 | tr -d /=+ | cut -c1-48)\" >> .env.dev
+  echo '[dev] ✓ đã sinh MCP_SECRET cho MCP (lần đầu)'
 fi"
 
     # Render Caddy chạy SAU khi build xong (cùng tiến trình nền), giống cách deploy.sh

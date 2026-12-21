@@ -195,6 +195,36 @@ services:
       - frontend
     # KHÔNG expose port — chỉ Caddy proxy.
 
+  # MCP cho Claude (2026-12-21, M8) — CHỈ ĐỌC số liệu quán qua API, xem apps/mcp/src/app.ts.
+  # Bản sao của dev_mcp (docker-compose.dev.yml), khác 3 chỗ: upstream ordbl_api, origin
+  # admin.<domain>, cookie ssp_token. Container riêng để lỗi/tải của MCP không chạm tới api.
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    container_name: ordbl_mcp
+    restart: unless-stopped
+    environment:
+      MCP_PORT: 3002
+      MCP_PUBLIC_URL: https://mcp.${DOMAIN}
+      # deploy.sh tự sinh vào .env.production nếu chưa có. Đổi giá trị = cắt MỌI kết nối Claude.
+      # KHÁC khoá của dev — dùng chung là token dev mở được prod.
+      MCP_SECRET: ${MCP_SECRET:-}
+      # Tên CONTAINER, không phải tên service `api` — xem đầu Caddyfile (sự cố 2026-09-07).
+      API_URL: http://ordbl_api:3001
+      # Phải nằm trong ALLOWED_ORIGIN của api, không thì /auth/login trả 403 CSRF.
+      API_ORIGIN: https://admin.${DOMAIN}
+      API_COOKIE_NAME: ${COOKIE_NAME:-ssp_token}
+    depends_on:
+      - api
+    # Trần cứng như Alloy: VPS 4GB, MCP không được tranh RAM với MySQL giờ cao điểm.
+    mem_limit: 160m
+    cpus: 0.3
+    logging: *tagged-logging
+    networks:
+      - frontend
+    # KHÔNG expose port — chỉ Caddy proxy vào.
+
   caddy:
     image: caddy:2-alpine
     container_name: ordbl_caddy
