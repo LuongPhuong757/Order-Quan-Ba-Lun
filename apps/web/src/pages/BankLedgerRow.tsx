@@ -145,10 +145,12 @@ type DetailProps = {
   /** Có = hiện nút ✕ (cột phải laptop không cần — chọn dòng khác là đổi). */
   onClose?: () => void;
   onAssign: () => void;
-  onUnassign: () => void;
+  /** Không truyền = người xem không được gỡ khoản đã gán (role Báo cáo, chốt 2026-12-21: report chỉ
+   *  map khoản CHƯA gán; đã gán — kể cả máy tự khớp, kể cả do chính report gán — chỉ admin gỡ). */
+  onUnassign?: () => void;
   /** Tiền ra chưa rõ → chọn lần trả NCC. */
   onAssignNcc: () => void;
-  onClearNcc: () => void;
+  onClearNcc?: () => void;
   /** Không truyền = người xem không được quyết khoản nào là tiền riêng (role Báo cáo, 2026-12-21)
    *  → ẩn nút "Không phải tiền quán" / "Chi ngoài quán" / "Bỏ đánh dấu". */
   onOutside?: () => void;
@@ -237,7 +239,9 @@ function PhanNcc({ row, act }: { row: LedgerRow; act: Act }) {
           </span>
           <span className="wh-ban__m">{ai}</span>
         </div>
-        <button type="button" className="wh-btn2" onClick={act.onClearNcc}>Gỡ khớp</button>
+        {act.onClearNcc
+          ? <button type="button" className="wh-btn2" onClick={act.onClearNcc}>Gỡ khớp</button>
+          : <ChiAdminGo />}
       </>
     );
   }
@@ -252,6 +256,11 @@ function PhanNcc({ row, act }: { row: LedgerRow; act: Act }) {
       {act.onOutside && <button type="button" className="wh-btn2" onClick={act.onOutside}>Chi ngoài quán</button>}
     </>
   );
+}
+
+/** Thay nút Gỡ cho role Báo cáo — nói rõ vì sao không có nút, khỏi đi tìm. */
+function ChiAdminGo() {
+  return <span className="wh-ban__m">Đã gán — muốn gỡ hoặc đổi, nhờ admin.</span>;
 }
 
 function PhanBan({ row, act }: { row: LedgerRow; act: Act }) {
@@ -272,9 +281,9 @@ function PhanBan({ row, act }: { row: LedgerRow; act: Act }) {
       </>
     );
   }
-  const go = link.via === 'manual' && (
-    <button type="button" className="wh-btn2" onClick={onUnassign}>Gỡ gán</button>
-  );
+  const go = link.via === 'manual' && (onUnassign
+    ? <button type="button" className="wh-btn2" onClick={onUnassign}>Gỡ gán</button>
+    : <ChiAdminGo />);
   const nguoiGan = link.via === 'manual' ? `Gán tay${link.manual_by ? ` bởi ${link.manual_by}` : ''}` : null;
   if (!link.order) {
     // Đơn đã bị xoá: vẫn phải gỡ được gán tay, không thì khoản tiền kẹt mãi ở trạng thái này.

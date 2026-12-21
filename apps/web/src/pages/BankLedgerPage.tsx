@@ -216,9 +216,9 @@ export function BankLedgerPage() {
       row={r}
       onClose={onClose}
       onAssign={() => setAssigning(r)}
-      onUnassign={() => void unassign(r)}
+      onUnassign={laBaoCao ? undefined : () => void unassign(r)}
       onAssignNcc={() => setNccFor(r)}
-      onClearNcc={() => void clearNcc(r)}
+      onClearNcc={laBaoCao ? undefined : () => void clearNcc(r)}
       // Role Báo cáo map được nhưng KHÔNG quyết khoản nào là tiền riêng của chủ (chốt 2026-12-21);
       // API cũng chặn hai route này (AdminGuard), đây chỉ để khỏi hiện nút bấm vào là báo lỗi.
       onOutside={laBaoCao ? undefined : () => void markOutside(r)}
