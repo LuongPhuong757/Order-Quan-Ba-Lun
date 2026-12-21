@@ -158,15 +158,15 @@ describe('MCP Quán Bà Lùn — luồng kết nối của Claude', () => {
     expect(res.headers.get('www-authenticate')).toContain('resource_metadata');
   });
 
-  it('sai mật khẩu → hiện lại trang với lỗi; nhân viên (không phải chủ) → bị từ chối', async () => {
+  it('sai mật khẩu → hiện lại trang với lỗi; nhân viên (không phải chủ) gõ đúng → vào được', async () => {
     const pending = await openLoginPage(await register());
     const sai = await login(pending, 'chu', 'sai');
-    const saiText = await sai.text();
-    expect(saiText).toContain('Sai tên đăng nhập');
-    // Nhân viên gõ ĐÚNG mật khẩu nhận y hệt câu + mã của người gõ sai — không lộ mật khẩu nào đúng.
+    expect(sai.status).toBe(200);
+    expect(await sai.text()).toContain('Sai tên đăng nhập hoặc mật khẩu');
+    // 2026-12-21: mọi tài khoản của quán đều kết nối được (API vẫn tự chặn theo vai trò).
     const nv = await login(pending, 'nv', 'dung');
-    expect(nv.status).toBe(sai.status);
-    expect(await nv.text()).toBe(saiText.replace('value="chu"', 'value="nv"'));
+    expect(nv.status).toBe(302);
+    expect(new URL(nv.headers.get('location')!).searchParams.get('code')).toBeTruthy();
   });
 
   it('/register với redirect_uri lạ → bị chặn (chống lừa chủ quán đăng nhập hộ kẻ xấu)', async () => {
@@ -254,6 +254,41 @@ describe('MCP Quán Bà Lùn — luồng kết nối của Claude', () => {
     const r = await token({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId });
     expect(r.status).toBe(200);
     expect(((await r.json()) as { access_token: string }).access_token).toBeTruthy();
+  });
+
+  it('CHỈ ĐỌC: gọi đủ 12 tool, MCP chỉ gửi GET tới API (ngoài lần đăng nhập) và tool nào cũng gắn readOnlyHint', async () => {
+    const clientId = await register();
+    const pending = await openLoginPage(clientId);
+    const ok = await login(pending, 'chu', 'dung');
+    const code = new URL(ok.headers.get('location')!).searchParams.get('code')!;
+    const tRes = await token({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      client_id: clientId,
+      redirect_uri: REDIRECT,
+    });
+    const { access_token } = (await tRes.json()) as { access_token: string };
+
+    const list = await mcp(access_token, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    const tools = ((await list.json()) as {
+      result: { tools: { name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }[] };
+    }).result.tools;
+    expect(tools).toHaveLength(12);
+    for (const t of tools) {
+      expect(t.annotations?.readOnlyHint, t.name).toBe(true);
+      expect(t.annotations?.destructiveHint, t.name).toBe(false);
+    }
+
+    // Gọi từng tool (tham số rỗng → mặc định). Fake API trả 404 cho phần lớn đường — không sao,
+    // thứ cần đo là PHƯƠNG THỨC MCP gửi đi, không phải kết quả.
+    const truoc = apiCalls.length;
+    for (const [i, t] of tools.entries()) {
+      await mcp(access_token, { jsonrpc: '2.0', id: 10 + i, method: 'tools/call', params: { name: t.name, arguments: {} } });
+    }
+    const goiMoi = apiCalls.slice(truoc);
+    expect(goiMoi.length).toBeGreaterThan(0);
+    expect(goiMoi.filter((c) => !c.startsWith('GET '))).toEqual([]);
   });
 
   it('token giả → 401 chứ không phải 500 (câu lỗi vào header phải là ASCII)', async () => {
