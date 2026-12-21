@@ -84,6 +84,19 @@ describe('isBlockedWrite — chặn ghi cho role Báo cáo', () => {
     expect(isBlockedWrite('report', 'DELETE', '/suppliers/s1')).toBe(true);
   });
 
+  it('role report: được map khoản tiền ở Sổ ngân hàng (2026-12-21), KHÔNG được đánh dấu ngoài quán', () => {
+    expect(isBlockedWrite('report', 'POST', '/payments/transactions/t1/assign')).toBe(false);
+    expect(isBlockedWrite('report', 'DELETE', '/payments/transactions/t1/assign')).toBe(false);
+    expect(isBlockedWrite('report', 'POST', '/payments/transactions/t1/ncc')).toBe(false);
+    expect(isBlockedWrite('report', 'DELETE', '/payments/transactions/t1/ncc')).toBe(false);
+    // Tiền riêng của chủ — chỉ admin quyết.
+    expect(isBlockedWrite('report', 'POST', '/payments/transactions/t1/outside')).toBe(true);
+    expect(isBlockedWrite('report', 'DELETE', '/payments/transactions/t1/outside')).toBe(true);
+    // Mẫu không nuốt sang đường thanh toán khác.
+    expect(isBlockedWrite('report', 'POST', '/payments/intent')).toBe(true);
+    expect(isBlockedWrite('report', 'POST', '/payments/transactions/t1/assign/x')).toBe(true);
+  });
+
   it('role khác không bị đụng tới', () => {
     for (const role of ['admin', 'order', 'kitchen']) {
       expect(isBlockedWrite(role, 'POST', '/orders/abc/checkout')).toBe(false);
