@@ -14,7 +14,7 @@
 // `/supplier-reports/pairs` là lượt gọi riêng, và đó đúng endpoint tab "Biến động giá" đang gọi.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../lib/api.ts';
-import { khongDau, tongConPhaiTra } from '../lib/supplier-stats.ts';
+import { khongDau, tongConPhaiTra, type TraTienRow } from '../lib/supplier-stats.ts';
 import { rangeLabel, vnDayIso, type DayRange } from '../lib/date-range.ts';
 import { DAY_SCREEN, PRESET_LABEL, detectPreset } from '../lib/time-presets.ts';
 import type { PairReport } from './SupplierReports.tsx';
@@ -72,7 +72,7 @@ type Delivery = {
 
 type SapXep = 'debt' | 'buy' | 'last' | 'name';
 type LocNhanh = 'all' | 'debt' | 'clear';
-type LoaiViec = 'cho' | 'tanggia' | 'nolau';
+type LoaiViec = 'cho' | 'tra' | 'tanggia' | 'nolau';
 
 /** Số ngày từ 'YYYY-MM-DD' tới hôm nay theo giờ VN. NULL khi chưa từng giao. */
 function soNgayTu(iso: string | null): number | null {
@@ -118,12 +118,14 @@ function DongViec({ title, sub, end, warn, onClick }: {
 }
 
 export function SupplierOverview({
-  suppliers, balances, deliveries, isAdmin, canSeeMoney, range, onRangeChange,
+  suppliers, balances, deliveries, traNhap, isAdmin, canSeeMoney, range, onRangeChange,
   onNhapHang, onMatHang, onThemNcc, onOpen, onGoTab, onEditDelivery, onDeliveryChanged,
 }: {
   suppliers: Supplier[];
   balances: Map<string, Balance>;
   deliveries: Delivery[];
+  /** Lần trả NHÁP chờ duyệt (2026-12-21) — role Báo cáo ghi, admin duyệt ở tab Chuyển khoản NCC. */
+  traNhap: TraTienRow[];
   /** Được GHI (nhập hàng, trả tiền, sửa danh mục). Role Báo cáo chỉ xem. */
   isAdmin: boolean;
   /** Admin và role Báo cáo đều XEM được tiền; role khác thì mọi khối công nợ phải im lặng. */
@@ -137,7 +139,7 @@ export function SupplierOverview({
   onThemNcc: () => void;
   onOpen: (s: Supplier) => void;
   /** `chiCho` = sang tab Phiếu nhập với bộ lọc "Chờ duyệt" bật sẵn. */
-  onGoTab: (tab: 'deliveries' | 'prices', opts?: { chiCho?: boolean }) => void;
+  onGoTab: (tab: 'deliveries' | 'prices' | 'transfers', opts?: { chiCho?: boolean }) => void;
   /** Sửa một phiếu chờ duyệt — mở form sửa ở trang cha (form nằm ở đó, không nhân bản ở đây). */
   onEditDelivery: (d: Delivery) => void;
   /** Phiếu vừa được duyệt / huỷ, hoặc vừa trả tiền — trang cha tải lại danh sách và công nợ. */
@@ -189,6 +191,14 @@ export function SupplierOverview({
     for (const d of choDuyet) m.set(d.supplier_id, (m.get(d.supplier_id) ?? 0) + 1);
     return m;
   }, [choDuyet]);
+  /** Số lần trả nháp theo NCC — ô "1 trả nháp" cạnh ô "2 nháp" (phiếu nhập) trên dòng NCC. Tách
+   *  riêng chứ không cộng chung: "3 nháp" mà gồm cả phiếu nhập lẫn lần trả thì mở ra không biết tìm gì. */
+  const traTheoNcc = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of traNhap) m.set(p.supplier_id, (m.get(p.supplier_id) ?? 0) + 1);
+    return m;
+  }, [traNhap]);
+  const tongTraNhap = traNhap.reduce((s, p) => s + p.amount, 0);
 
   const tangGia = useMemo(() => (pairs ?? [])
     .filter((p) => p.change_pct !== null && p.change_pct >= NGUONG_TANG_GIA)
@@ -200,7 +210,7 @@ export function SupplierOverview({
     .sort((a, b) => (b.ngay ?? 9999) - (a.ngay ?? 9999)), [dangNo]);
   const laNoLau = useMemo(() => new Set(noLau.map((x) => x.s.id)), [noLau]);
 
-  const soViec = choDuyet.length + tangGia.length + noLau.length;
+  const soViec = choDuyet.length + traNhap.length + tangGia.length + noLau.length;
 
   const danhSach = useMemo(() => {
     const tu = khongDau(tim.trim());
@@ -225,6 +235,13 @@ export function SupplierOverview({
       sub={`${ngayGon(d.delivery_date)} · ${d.source === 'SUPPLIER' ? 'NCC tự gửi' : `Người nhập: ${d.created_by_name}`}`}
       end={`${vnd(d.total_amount)}đ`} onClick={() => { setMoViec(null); setXemPhieu(d); }} />
   ));
+  // Bấm một lần trả nháp → sang tab Chuyển khoản NCC: nút Duyệt / Sửa / Huỷ nằm ở tấm của dòng đó
+  // bên ấy, không nhân bản thêm một bộ ở đây.
+  const dongTra = traNhap.map((p) => (
+    <DongViec key={p.payment_id} title={p.supplier_name}
+      sub={`${ngayGon(p.paid_on)} · ${p.method === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'} · ${p.created_by_name} ghi`}
+      end={`${vnd(p.amount)}đ`} onClick={() => { setMoViec(null); onGoTab('transfers'); }} />
+  ));
   const dongTang = tangGia.map((p) => {
     const g = theoDonViMua(p);
     return (
@@ -244,6 +261,11 @@ export function SupplierOverview({
       xemHet: () => onGoTab('deliveries', { chiCho: true }),
       tom: choDuyet[0] ? <>{choDuyet[0].supplier_name} · {vnd(choDuyet[0].total_amount)}đ</> : 'Không có phiếu nào đang chờ',
     },
+    tra: {
+      n: traNhap.length, nhan: 'lần trả chờ duyệt', tieuDe: 'Lần trả NCC chờ duyệt', icon: 'canh-bao', dong: dongTra,
+      xemHet: () => onGoTab('transfers'),
+      tom: traNhap[0] ? <>{traNhap.length > 1 ? `${traNhap.length} lần · ` : `${traNhap[0].supplier_name} · `}{vnd(tongTraNhap)}đ</> : '',
+    },
     tanggia: {
       n: tangGia.length, nhan: 'món tăng giá', tieuDe: 'Mặt hàng vừa tăng giá', icon: 'tang', dong: dongTang,
       xemHet: () => onGoTab('prices'),
@@ -261,7 +283,10 @@ export function SupplierOverview({
   // Việc ĐANG CÓ đứng trước, ô "0 việc" (yên tâm) dồn cuối — trên điện thoại hàng ô vuốt ngang chỉ
   // thấy 1,5 ô, để ô trống chiếm chỗ đầu là đẩy việc thật ra khỏi tầm mắt. Giữa các loại cùng có
   // việc thì giữ thứ tự gấp: phiếu chờ duyệt → tăng giá → nợ lâu.
-  const THU_TU: LoaiViec[] = (['cho', 'tanggia', 'nolau'] as LoaiViec[])
+  // "Lần trả chờ duyệt" CHỈ hiện khi có — loại việc này hiếm (chỉ khi role Báo cáo ghi), thêm một ô
+  // "0 việc" thường trực là chiếm chỗ của ba loại việc ngày nào cũng có.
+  const THU_TU: LoaiViec[] = (['cho', 'tra', 'tanggia', 'nolau'] as LoaiViec[])
+    .filter((k) => k !== 'tra' || traNhap.length > 0)
     .sort((a, b) => Number(VIEC[b].n > 0) - Number(VIEC[a].n > 0));
 
   // ---- Dải Sổ nợ ----
@@ -458,6 +483,11 @@ export function SupplierOverview({
                                 {choTheoNcc.get(s.id)} nháp
                               </span>
                             )}
+                            {(traTheoNcc.get(s.id) ?? 0) > 0 && (
+                              <span className="sn-nhap" aria-label={`${traTheoNcc.get(s.id)} lần trả tiền nháp chờ duyệt`}>
+                                {traTheoNcc.get(s.id)} trả nháp
+                              </span>
+                            )}
                             {phu}
                           </span>
                         </span>
@@ -524,7 +554,7 @@ export function SupplierOverview({
             {VIEC[moViec].dong}
             {VIEC[moViec].xemHet && (
               <button type="button" className="sn-more" onClick={() => { const f = VIEC[moViec].xemHet!; setMoViec(null); f(); }}>
-                {moViec === 'cho' ? 'Mở tab Phiếu nhập ›' : 'Mở tab Biến động giá ›'}
+                {moViec === 'cho' ? 'Mở tab Phiếu nhập ›' : moViec === 'tra' ? 'Mở tab Chuyển khoản NCC ›' : 'Mở tab Biến động giá ›'}
               </button>
             )}
           </div>

@@ -26,7 +26,7 @@ import { SupplierStatsPanel } from './SupplierStatsPanel.tsx';
 import { Dropdown } from '../components/ui/Dropdown.tsx';
 import { Icon } from '../components/ui/Icon.tsx';
 import { Sheet } from '../components/ui/Sheet.tsx';
-import { tongConPhaiTra } from '../lib/supplier-stats.ts';
+import { tongConPhaiTra, type TraTienRow } from '../lib/supplier-stats.ts';
 import { SupplierTransfersPanel } from './SupplierTransfersPanel.tsx';
 import { dangChoDuyet } from '../lib/delivery-draft.ts';
 import { SupplierItemsScreen } from './SupplierItemsScreen.tsx';
@@ -138,8 +138,11 @@ export function SuppliersPage() {
   // Tăng lên mỗi khi có thứ làm đổi công nợ (phiếu mới, thanh toán, số dư đầu kỳ) — khối công nợ
   // trong chi tiết NCC nạp lại theo giá trị này.
   const [balanceTick, setBalanceTick] = useState(0);
-  /** Số lần trả NHÁP đang chờ duyệt (2026-12-21) — hiện cạnh tên tab "Chuyển khoản NCC". */
-  const [soTraNhap, setSoTraNhap] = useState(0);
+  /** Lần trả NHÁP đang chờ duyệt (2026-12-21) — đếm cạnh tên tab "Chuyển khoản NCC", và màn Tổng
+   *  quan liệt kê ở "Cần xử lý" + ô "trả nháp" trên dòng NCC. Lấy cả DANH SÁCH (không chỉ số đếm)
+   *  để hai chỗ đó khỏi gọi API riêng. */
+  const [traNhap, setTraNhap] = useState<TraTienRow[]>([]);
+  const soTraNhap = traNhap.length;
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -177,9 +180,9 @@ export function SuppliersPage() {
       setBalances(new Map());
     }
     api
-      .get<{ data: { count: number } }>('/suppliers/payments/pending-count')
-      .then((r) => setSoTraNhap(r.data.data.count))
-      .catch(() => setSoTraNhap(0));
+      .get<{ data: { items: TraTienRow[] } }>('/supplier-reports/payments', { params: { pending: 'only' } })
+      .then((r) => setTraNhap(r.data.data.items))
+      .catch(() => setTraNhap([]));
   }, [toast, canSeeMoney, filterSupplierId, range]);
 
   useEffect(() => {
@@ -371,6 +374,7 @@ export function SuppliersPage() {
           suppliers={suppliers}
           balances={balances}
           deliveries={deliveries}
+          traNhap={traNhap}
           isAdmin={isAdmin}
           canSeeMoney={canSeeMoney}
           range={range}
