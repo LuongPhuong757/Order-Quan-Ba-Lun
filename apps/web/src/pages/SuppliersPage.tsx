@@ -26,8 +26,9 @@ import { SupplierStatsPanel } from './SupplierStatsPanel.tsx';
 import { Dropdown } from '../components/ui/Dropdown.tsx';
 import { Icon } from '../components/ui/Icon.tsx';
 import { Sheet } from '../components/ui/Sheet.tsx';
-import { tongConPhaiTra } from '../lib/supplier-stats.ts';
+import { tongConPhaiTra, type TraTienRow } from '../lib/supplier-stats.ts';
 import { SupplierTransfersPanel } from './SupplierTransfersPanel.tsx';
+import { dangChoDuyet } from '../lib/delivery-draft.ts';
 import { SupplierItemsScreen } from './SupplierItemsScreen.tsx';
 import type { Balance } from './SupplierPayments.tsx';
 import { SupplierAccountDialog } from './SupplierAccountPanel.tsx';
@@ -137,6 +138,11 @@ export function SuppliersPage() {
   // Tăng lên mỗi khi có thứ làm đổi công nợ (phiếu mới, thanh toán, số dư đầu kỳ) — khối công nợ
   // trong chi tiết NCC nạp lại theo giá trị này.
   const [balanceTick, setBalanceTick] = useState(0);
+  /** Lần trả NHÁP đang chờ duyệt (2026-12-21) — đếm cạnh tên tab "Chuyển khoản NCC", và màn Tổng
+   *  quan liệt kê ở "Cần xử lý" + ô "trả nháp" trên dòng NCC. Lấy cả DANH SÁCH (không chỉ số đếm)
+   *  để hai chỗ đó khỏi gọi API riêng. */
+  const [traNhap, setTraNhap] = useState<TraTienRow[]>([]);
+  const soTraNhap = traNhap.length;
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -173,6 +179,10 @@ export function SuppliersPage() {
     } catch {
       setBalances(new Map());
     }
+    api
+      .get<{ data: { items: TraTienRow[] } }>('/supplier-reports/payments', { params: { pending: 'only' } })
+      .then((r) => setTraNhap(r.data.data.items))
+      .catch(() => setTraNhap([]));
   }, [toast, canSeeMoney, filterSupplierId, range]);
 
   useEffect(() => {
@@ -199,16 +209,22 @@ export function SuppliersPage() {
    *  `balances` chỉ nạp cho admin (role `order` không đọc được công nợ) nên với nhân viên order
    *  map rỗng → dòng "Tổng nợ" không hiện, đúng như thẻ NCC bên dưới. */
   const debtTotal = tongConPhaiTra(balances.values());
+  /** Phiếu nhập đang chờ duyệt — số cạnh tên tab "Phiếu nhập" (2026-12-21), cùng lý do số ở tab
+   *  Chuyển khoản: số đỏ trên menu NCC giờ cộng cả hai loại, phải chỉ được việc nằm ở tab nào. */
+  const soPhieuCho = deliveries.filter((d) => dangChoDuyet(d.status)).length;
 
   const tabs: Array<{ value: Tab; label: string }> = [
     // Đổi tên từ "Nhà cung cấp" (2026-09-19): tab này không còn là danh sách NCC nữa mà là
     // màn tổng quan — trùng tên với tiêu đề trang thì không nói lên nó khác gì các tab kia.
     { value: 'suppliers', label: 'Tổng quan' },
     { value: 'stats', label: 'Thống kê' },
-    // "Chuyển khoản NCC" (2026-10-15): CHỈ admin — đây là chỗ GHI/SỬA/XOÁ tiền trả NCC, mà role
-    // `report` không ghi được gì. Ngay cạnh Thống kê vì hai tab cùng nói về tiền đã chi.
-    ...(isAdmin ? [{ value: 'transfers' as const, label: 'Chuyển khoản NCC' }] : []),
-    { value: 'deliveries', label: 'Phiếu nhập' },
+    // "Chuyển khoản NCC" (2026-10-15): chỗ GHI/SỬA/XOÁ tiền trả NCC. Từ 2026-12-21 mở cả cho role
+    // `report` — họ ghi lần trả NHÁP ở đây, admin duyệt cũng ở đây. Ngay cạnh Thống kê vì hai tab
+    // cùng nói về tiền đã chi. Số trong ngoặc = việc đang chờ duyệt ở tab đó.
+    ...(canSeeMoney
+      ? [{ value: 'transfers' as const, label: `Chuyển khoản NCC${soTraNhap > 0 ? ` (${soTraNhap})` : ''}` }]
+      : []),
+    { value: 'deliveries', label: `Phiếu nhập${soPhieuCho > 0 ? ` (${soPhieuCho})` : ''}` },
     { value: 'prices', label: 'Biến động giá' },
     { value: 'items', label: 'Mặt hàng nhập' },
     { value: 'foodcost', label: 'Giá vốn món' },
@@ -358,6 +374,7 @@ export function SuppliersPage() {
           suppliers={suppliers}
           balances={balances}
           deliveries={deliveries}
+          traNhap={traNhap}
           isAdmin={isAdmin}
           canSeeMoney={canSeeMoney}
           range={range}
@@ -385,7 +402,7 @@ export function SuppliersPage() {
         />
       )}
 
-      {tab === 'transfers' && isAdmin && <SupplierTransfersPanel suppliers={suppliers} balances={balances} onChanged={() => void refresh()} />}
+      {tab === 'transfers' && canSeeMoney && <SupplierTransfersPanel suppliers={suppliers} balances={balances} onChanged={() => void refresh()} />}
 
       {tab === 'deliveries' && (!loading || daTaiPhieu) && (
         <SupplierDeliveryScreen

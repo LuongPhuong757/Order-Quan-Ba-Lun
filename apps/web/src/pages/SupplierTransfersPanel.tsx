@@ -10,6 +10,10 @@
 //  - Mỗi lần trả MỘT dòng (thẻ nhiều tầng bị chê "cồng kềnh"), nhóm theo ngày.
 //  - Ghi lần trả mới ngay tại đây, SỬA và XOÁ từng dòng. Chỉ admin.
 //
+// Đổi 2026-12-21 (chủ quán chốt): role Báo cáo cũng vào được tab này để ghi lần trả NHÁP. Đây là
+// CHỖ DUYỆT nháp: khối "Chờ duyệt" trên cùng gồm nháp của MỌI NCC, KHÔNG cắt theo kỳ (nháp tuần
+// trước vẫn phải thấy). Danh sách và dải số bên dưới chỉ gồm lần trả đã vào sổ — nháp không cộng.
+//
 // Đổi 2026-11-12 (chủ quán chọn cả ba đề xuất):
 //  - 4 khối "Tổng quan trong kỳ" (~1.700px trên điện thoại, lần trả đầu tiên bị đẩy xuống tận đó)
 //    → dải 4 số (Đã trả · CK · Tiền mặt · Còn nợ) như tab Thống kê, danh sách lên ngay dưới.
@@ -34,7 +38,10 @@ import { presetRange, rangeLabel, vnDayIso, type DayRange } from '../lib/date-ra
 import { phanTrang, tienGon, tongConPhaiTra, type TraTienRow } from '../lib/supplier-stats.ts';
 import { tongTheo } from '../lib/ck-ncc.ts';
 import { dayHeading, groupByDay, vnd } from '../lib/so-tien.ts';
-import { PaymentDialog, type PayMethod } from './SupplierPaymentDialog.tsx';
+import { PaymentDialog, duyetLanTra, type PayMethod } from './SupplierPaymentDialog.tsx';
+import { useAuth } from '../lib/auth-context.tsx';
+import { quyenTra, traChoDuyet } from '../lib/payment-draft.ts';
+import { pendingDeliveriesStore } from '../lib/pending-deliveries-badge.ts';
 import type { Balance } from './SupplierPayments.tsx';
 import './so-tien.css';
 import './thong-ke-ncc.css';
@@ -77,6 +84,9 @@ export function SupplierTransfersPanel({
   const toast = useToast();
   const confirm = useConfirm();
   const isPhone = useIsPhone();
+  const { user } = useAuth();
+  /** Nháp chờ duyệt của MỌI NCC, mọi ngày — nạp riêng, không theo kỳ đang xem. */
+  const [nhap, setNhap] = useState<TraTienRow[]>([]);
   const [range, setRange] = useState<DayRange>(() => presetRange('30d', Date.now()));
   const [hinhThuc, setHinhThuc] = useState<LocHinhThuc>('TRANSFER');
   // Lọc tài khoản + NCC ở MÁY: danh sách trong mỗi ô chọn lấy từ chính các lần trả trong kỳ, nên
@@ -102,6 +112,12 @@ export function SupplierTransfersPanel({
         toast.push('error', extractError(err).message);
         setRows([]);
       });
+    api
+      .get<{ data: { items: TraTienRow[] } }>('/supplier-reports/payments', { params: { pending: 'only' } })
+      .then((r) => setNhap(r.data.data.items))
+      .catch(() => setNhap([]));
+    // Số đỏ trên menu NCC cộng cả nháp trả tiền — khớp ngay sau ghi / duyệt / huỷ.
+    pendingDeliveriesStore.refetch();
   }, [range.from, range.to, toast]);
 
   useEffect(load, [load]);
@@ -158,17 +174,34 @@ export function SupplierTransfersPanel({
 
   const xoa = async (r: TraTienRow) => {
     setMenu(null);
+    const nhapTra = traChoDuyet(r);
     const ok = await confirm({
-      title: `Xoá lần trả ${vnd(r.amount)}?`,
+      title: nhapTra ? `Huỷ lần trả nháp ${vnd(r.amount)}?` : `Xoá lần trả ${vnd(r.amount)}?`,
       variant: 'danger',
-      message: `${r.supplier_name}, ngày ${r.paid_on}. Xoá xong công nợ của NCC này sẽ tăng lại đúng số này.`,
-      confirmLabel: 'Xoá',
+      message: nhapTra
+        ? `${r.supplier_name}, ngày ${r.paid_on}. Nháp chưa trừ vào nợ nên công nợ không đổi.`
+        : `${r.supplier_name}, ngày ${r.paid_on}. Xoá xong công nợ của NCC này sẽ tăng lại đúng số này.`,
+      confirmLabel: nhapTra ? 'Huỷ nháp' : 'Xoá',
+      cancelLabel: nhapTra ? 'Giữ lại' : undefined,
     });
     if (!ok) return;
     try {
       await api.delete(`/suppliers/payments/${r.payment_id}`);
-      toast.push('success', 'Đã xoá lần trả');
+      toast.push('success', nhapTra ? 'Đã huỷ lần trả nháp' : 'Đã xoá lần trả');
       daLuu();
+    } catch (err) {
+      toast.push('error', extractError(err).message);
+    }
+  };
+
+  /** Admin duyệt nháp (2026-12-21) — hỏi lại khi trùng, xem `duyetLanTra`. */
+  const duyet = async (r: TraTienRow) => {
+    setMenu(null);
+    try {
+      if (await duyetLanTra(r.payment_id, confirm)) {
+        toast.push('success', `Đã duyệt — trừ ${vnd(r.amount)} vào nợ ${r.supplier_name}`);
+        daLuu();
+      }
     } catch (err) {
       toast.push('error', extractError(err).message);
     }
@@ -233,6 +266,23 @@ export function SupplierTransfersPanel({
         <p style={{ color: '#6b7280' }}>Đang tải…</p>
       ) : (
         <>
+          {nhap.length > 0 && (
+            // Khối CHỜ DUYỆT (2026-12-21) — đứng trên dải số vì đây là việc cần làm, còn dải số chỉ
+            // để xem. Không cắt kỳ, không theo bộ lọc NCC/hình thức: nháp nào cũng phải thấy.
+            <section className="ck-cho" aria-label="Lần trả nháp chờ duyệt">
+              <div className="ck-cho__t">
+                <Icon name="canh-bao" size={18} />
+                {nhap.length} lần trả nháp chờ duyệt
+                <small>chưa trừ vào công nợ · {vnd(nhap.reduce((a, r) => a + r.amount, 0))}</small>
+              </div>
+              <div className="ck-list">
+                {[...nhap].sort((a, b) => a.paid_on.localeCompare(b.paid_on)).map((r) => (
+                  <DongTra key={r.payment_id} r={r} ghiHinhThuc onMo={() => setMenu(r)} />
+                ))}
+              </div>
+            </section>
+          )}
+
           <section className="tk-kpis" aria-label="Số liệu trả tiền trong kỳ">
             <div className="tk-kpi ck-rong">
               <span className="tk-kpi__l">Đã trả</span>
@@ -335,8 +385,11 @@ export function SupplierTransfersPanel({
         </>
       )}
 
-      {menu && (
-        <Sheet title={menu.supplier_name} onClose={() => setMenu(null)} giuaKhiRong>
+      {menu && (() => {
+        const q = quyenTra(user, menu);
+        const nhapTra = traChoDuyet(menu);
+        return (
+        <Sheet title={nhapTra ? `${menu.supplier_name} · NHÁP` : menu.supplier_name} onClose={() => setMenu(null)} giuaKhiRong>
           <div className="ck-sheet">
             <div className="ck-sheet__tien">{vnd(menu.amount)}</div>
             <dl>
@@ -348,16 +401,38 @@ export function SupplierTransfersPanel({
               <dd>{menu.note && menu.note.trim() !== '' ? menu.note : '—'}</dd>
               <dt>Người ghi</dt>
               <dd>{menu.created_by_name || '—'}</dd>
+              {nhapTra && (<>
+                <dt>Trạng thái</dt>
+                <dd>
+                  <b>Chờ admin duyệt</b> — chưa trừ vào công nợ
+                  {menu.method === 'TRANSFER' && (
+                    <><br />{menu.bank_matched
+                      ? '✓ Đã thấy tiền ra ngân hàng (sổ webhook)'
+                      : 'Chưa thấy khoản tiền ra khớp ở ngân hàng'}</>
+                  )}
+                </dd>
+              </>)}
             </dl>
-            <button type="button" className="ds-btn ds-btn--primary" onClick={() => { setDangSua(menu); setMenu(null); }}>
-              <Icon name="sua" size={18} />Sửa lần trả
-            </button>
-            <button type="button" className="ck-xoa" onClick={() => void xoa(menu)}>
-              <Icon name="xoa" size={18} />Xoá lần trả
-            </button>
+            {q.duyet && (
+              <button type="button" className="ds-btn ds-btn--primary" onClick={() => void duyet(menu)}>
+                <Icon name="chon" size={18} />Duyệt · trừ {vnd(menu.amount)} vào nợ
+              </button>
+            )}
+            {q.sua && (
+              <button type="button" className={q.duyet ? 'ds-btn' : 'ds-btn ds-btn--primary'}
+                      onClick={() => { setDangSua(menu); setMenu(null); }}>
+                <Icon name="sua" size={18} />{nhapTra ? 'Sửa nháp' : 'Sửa lần trả'}
+              </button>
+            )}
+            {q.xoa && (
+              <button type="button" className="ck-xoa" onClick={() => void xoa(menu)}>
+                <Icon name="xoa" size={18} />{nhapTra ? 'Huỷ nháp' : 'Xoá lần trả'}
+              </button>
+            )}
           </div>
         </Sheet>
-      )}
+        );
+      })()}
 
       {moTop && (
         <Sheet title="Trả cho ai nhiều nhất" onClose={() => setMoTop(false)} giuaKhiRong>
@@ -432,6 +507,13 @@ function DongTra({ r, ghiHinhThuc, onMo }: { r: TraTienRow; ghiHinhThuc: boolean
           {ck ? (ghiHinhThuc ? <>Chuyển khoản · {tk}</> : tk) : 'Tiền mặt'}
           {r.note && r.note.trim() !== '' ? ` · ${r.note}` : ''}
         </span>
+        {traChoDuyet(r) && (
+          // Dòng nháp: ngày + người ghi + đã thấy tiền ra ngân hàng chưa — đủ để admin duyệt nhanh.
+          <span className="ck-row__s">
+            {r.paid_on.slice(8, 10)}/{r.paid_on.slice(5, 7)} · {r.created_by_name || '—'} ghi
+            {ck && r.bank_matched ? ' · ✓ đã thấy tiền ra NH' : ''}
+          </span>
+        )}
       </span>
       <span className="ck-row__v">{vnd(r.amount)}</span>
       <Icon name="mui-ten-phai" size={18} />

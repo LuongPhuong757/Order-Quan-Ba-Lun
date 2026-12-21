@@ -17,11 +17,13 @@ import { useConfirm } from '../components/ConfirmDialog.tsx';
 import { useAuth } from '../lib/auth-context.tsx';
 import { dangChoDuyet, laNguoiLapNhap } from '../lib/delivery-draft.ts';
 import { buildLedger } from '../lib/supplier-ledger.ts';
+import { daVaoSo, quyenTra, traChoDuyet } from '../lib/payment-draft.ts';
 import type { DayRange } from '../lib/date-range.ts';
 import type { PairReport } from './SupplierReports.tsx';
 import {
   OpeningBalanceDialog, PaymentDialog, type BalanceDetail, type Payment,
 } from './SupplierPayments.tsx';
+import { duyetLanTra } from './SupplierPaymentDialog.tsx';
 import { SupplierAccountDialog } from './SupplierAccountPanel.tsx';
 import { SupplierInvoiceTemplate } from './SupplierInvoiceTemplate.tsx';
 import { ngayDay, ngayGon, pctVN, theoDonViMua, vnd } from './supplier-ui.tsx';
@@ -88,7 +90,8 @@ export function SupplierDetailScreen({
   onEditDelivery: (deliveryId: string) => void;
 }) {
   const toast = useToast();
-  const lapNhap = laNguoiLapNhap(useAuth().user);
+  const { user } = useAuth();
+  const lapNhap = laNguoiLapNhap(user);
   const confirm = useConfirm();
   const [detail, setDetail] = useState<BalanceDetail | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -124,7 +127,11 @@ export function SupplierDetailScreen({
   }, [supplier.id, canSeeMoney, toast, refreshKey]);
   useEffect(load, [load]);
 
-  const traGanNhat = payments[0] ?? null;
+  // Tách nháp ra khỏi sổ (2026-12-21): sổ cộng dồn cột Dư, nháp chưa duyệt không được trừ trước.
+  // Nháp hiện ở khối "chờ duyệt" phía trên sổ, cạnh phiếu nhập nháp.
+  const traVaoSo = useMemo(() => daVaoSo(payments), [payments]);
+  const traNhap = useMemo(() => payments.filter(traChoDuyet), [payments]);
+  const traGanNhat = traVaoSo[0] ?? null;
 
   /** Gộp phiếu nhập + thanh toán + số dư đầu kỳ thành MỘT dòng thời gian, mới nhất lên đầu.
    *
@@ -139,7 +146,7 @@ export function SupplierDetailScreen({
       opening_balance: detail.opening_balance,
       opening_balance_date: detail.opening_balance_date,
       deliveries: detail.counted_deliveries,
-      payments,
+      payments: traVaoSo,
     });
     return rows.map((r): Dong => {
       if (r.kind === 'delivery') {
@@ -164,7 +171,7 @@ export function SupplierDetailScreen({
         tien: r.amount, duSau: r.running,
       };
     });
-  }, [detail, payments]);
+  }, [detail, traVaoSo]);
 
   // Toàn bộ lịch sử (không cắt kỳ) — xem docblock prop `range`.
   const trongKy = soGiaoDich;
@@ -180,17 +187,34 @@ export function SupplierDetailScreen({
 
   const xoaTra = async (pm: Payment) => {
     setTamTra(null);
+    const nhapTra = traChoDuyet(pm);
     const ok = await confirm({
-      title: `Xoá lần trả ${vnd(pm.amount)}đ?`,
+      title: nhapTra ? `Huỷ lần trả nháp ${vnd(pm.amount)}đ?` : `Xoá lần trả ${vnd(pm.amount)}đ?`,
       variant: 'danger',
-      message: `${supplier.name}, ngày ${ngayDay(pm.paid_on)}. Xoá xong công nợ của NCC này sẽ tăng lại đúng số này.`,
-      confirmLabel: 'Xoá',
+      message: nhapTra
+        ? `${supplier.name}, ngày ${ngayDay(pm.paid_on)}. Nháp chưa trừ vào nợ nên công nợ không đổi.`
+        : `${supplier.name}, ngày ${ngayDay(pm.paid_on)}. Xoá xong công nợ của NCC này sẽ tăng lại đúng số này.`,
+      confirmLabel: nhapTra ? 'Huỷ nháp' : 'Xoá',
+      cancelLabel: nhapTra ? 'Giữ lại' : undefined,
     });
     if (!ok) return;
     try {
       await api.delete(`/suppliers/payments/${pm.id}`);
-      toast.push('success', 'Đã xoá lần trả');
+      toast.push('success', nhapTra ? 'Đã huỷ lần trả nháp' : 'Đã xoá lần trả');
       daDoi();
+    } catch (err) {
+      toast.push('error', extractError(err).message);
+    }
+  };
+
+  /** Admin duyệt nháp ngay trong chi tiết NCC (2026-12-21) — hỏi lại khi trùng, xem `duyetLanTra`. */
+  const duyetTra = async (pm: Payment) => {
+    setTamTra(null);
+    try {
+      if (await duyetLanTra(pm.id, confirm)) {
+        toast.push('success', `Đã duyệt — trừ ${vnd(pm.amount)}đ vào nợ ${supplier.name}`);
+        daDoi();
+      }
     } catch (err) {
       toast.push('error', extractError(err).message);
     }
@@ -200,7 +224,7 @@ export function SupplierDetailScreen({
    *  số dư đầu kỳ → hộp sửa số dư (admin). Không có việc gì để làm thì dòng không phải nút. */
   const moDong = (d: Dong): (() => void) | null => {
     if (d.phieuId) { const id = d.phieuId; return () => setXemPhieu(id); }
-    if (d.traTien && isAdmin) { const pm = d.traTien; return () => setTamTra(pm); }
+    if (d.traTien && quyenTra(user, d.traTien).sua) { const pm = d.traTien; return () => setTamTra(pm); }
     if (d.loai === 'open' && isAdmin) return () => setSuaDauKy(true);
     return null;
   };
@@ -272,19 +296,26 @@ export function SupplierDetailScreen({
                       ? <>Trả gần nhất <b>{ngayGon(traGanNhat.paid_on)} · {vnd(traGanNhat.amount)}đ</b></>
                       : 'Chưa có lần trả tiền nào'}
                   </div>
+                  {(detail?.pending_paid ?? 0) > 0 && (
+                    // Nói thẳng con số nháp ngay dưới số nợ: người vừa ghi nháp nhìn nợ không giảm
+                    // sẽ tưởng mất tiền rồi ghi lại lần nữa.
+                    <div className="sn-hero__sub">
+                      Có <b>{vnd(detail!.pending_paid!)}đ</b> trả tiền đang chờ duyệt (chưa trừ)
+                    </div>
+                  )}
                 </div>
               </>
             )}
-            {/* Role Báo cáo chỉ có MỘT việc ghi ở đây: lập phiếu nháp (2026-10-23). Không trả tiền,
-                không sửa NCC — những nút đó vẫn chỉ của admin. */}
+            {/* Role Báo cáo ghi được NHÁP: phiếu nhập (2026-10-23) và lần trả tiền (2026-12-21) — cả hai
+                chờ admin duyệt. Sửa NCC vẫn chỉ của admin. */}
             {(isAdmin || lapNhap) && (
               <div className="sn-acts ct-acts">
                 <button type="button" className="sn-btn-w" onClick={onIntake}>
                   <Icon name="them" size={18} />{isAdmin ? 'Nhập hàng' : 'Lập phiếu nháp'}
                 </button>
-                {isAdmin && (
-                  <button type="button" className="sn-btn-o" onClick={() => setTraTien(true)}>Trả tiền</button>
-                )}
+                <button type="button" className="sn-btn-o" onClick={() => setTraTien(true)}>
+                  {isAdmin ? 'Trả tiền' : 'Ghi trả tiền'}
+                </button>
               </div>
             )}
           </section>
@@ -304,13 +335,23 @@ export function SupplierDetailScreen({
                   <h2>Sổ giao dịch</h2>
                   <span role="status">{hienThi.length} giao dịch · tất cả thời gian</span>
                 </div>
-                {nhap.length > 0 && (
-                  <div className="ct-nhap" role="region" aria-label="Phiếu nháp chờ duyệt">
+                {(nhap.length > 0 || traNhap.length > 0) && (
+                  <div className="ct-nhap" role="region" aria-label="Nháp chờ duyệt">
                     <div className="ct-nhap__t">
                       <Icon name="canh-bao" size={18} />
-                      {nhap.length} phiếu nháp chờ duyệt
+                      {[nhap.length > 0 && `${nhap.length} phiếu nhập`, traNhap.length > 0 && `${traNhap.length} lần trả tiền`]
+                        .filter(Boolean).join(' + ')} chờ duyệt
                       <small>chưa tính vào công nợ</small>
                     </div>
+                    {/* Lần trả nháp (2026-12-21): chạm để xem → Duyệt / Sửa / Huỷ tuỳ quyền. */}
+                    {traNhap.map((pm) => (
+                      <button key={pm.id} type="button" className="ct-nhap__r" onClick={() => setTamTra(pm)}
+                              aria-label={`Lần trả nháp ${vnd(pm.amount)} đồng ngày ${ngayGon(pm.paid_on)}`}>
+                        <span>Trả tiền · {ngayGon(pm.paid_on)} · {pm.created_by_name || '—'}</span>
+                        <b>−{vnd(pm.amount)}đ</b>
+                        <Icon name="mui-ten-phai" size={18} />
+                      </button>
+                    ))}
                     {nhap.map((p) => (
                       <button key={p.id} type="button" className="ct-nhap__r" onClick={() => setXemPhieu(p.id)}>
                         <span>{ngayGon(p.delivery_date)} · {p.created_by_name || '—'}</span>
@@ -452,8 +493,11 @@ export function SupplierDetailScreen({
           onChanged={daDoi}
         />
       )}
-      {tamTra && (
-        <Sheet title={`Trả tiền — ${tamTra.method === 'CASH' ? 'tiền mặt' : 'chuyển khoản'}`}
+      {tamTra && (() => {
+        const q = quyenTra(user, tamTra);
+        const nhapTra = traChoDuyet(tamTra);
+        return (
+        <Sheet title={`${nhapTra ? 'Trả tiền NHÁP' : 'Trả tiền'} — ${tamTra.method === 'CASH' ? 'tiền mặt' : 'chuyển khoản'}`}
                onClose={() => setTamTra(null)} giuaKhiRong>
           <div className="ck-sheet">
             <div className="ck-sheet__tien">{vnd(tamTra.amount)}</div>
@@ -466,16 +510,31 @@ export function SupplierDetailScreen({
               <dd>{tamTra.note && tamTra.note.trim() !== '' ? tamTra.note : '—'}</dd>
               <dt>Người ghi</dt>
               <dd>{tamTra.created_by_name || '—'}</dd>
+              {nhapTra && (<>
+                <dt>Trạng thái</dt>
+                <dd><b>Chờ admin duyệt</b> — chưa trừ vào công nợ</dd>
+              </>)}
             </dl>
-            <button type="button" className="ds-btn ds-btn--primary" onClick={() => { setSuaTra(tamTra); setTamTra(null); }}>
-              <Icon name="sua" size={18} />Sửa lần trả
-            </button>
-            <button type="button" className="ck-xoa" onClick={() => void xoaTra(tamTra)}>
-              <Icon name="xoa" size={18} />Xoá lần trả
-            </button>
+            {q.duyet && (
+              <button type="button" className="ds-btn ds-btn--primary" onClick={() => void duyetTra(tamTra)}>
+                <Icon name="chon" size={18} />Duyệt · trừ {vnd(tamTra.amount)}đ vào nợ
+              </button>
+            )}
+            {q.sua && (
+              <button type="button" className={q.duyet ? 'ds-btn' : 'ds-btn ds-btn--primary'}
+                      onClick={() => { setSuaTra(tamTra); setTamTra(null); }}>
+                <Icon name="sua" size={18} />{nhapTra ? 'Sửa nháp' : 'Sửa lần trả'}
+              </button>
+            )}
+            {q.xoa && (
+              <button type="button" className="ck-xoa" onClick={() => void xoaTra(tamTra)}>
+                <Icon name="xoa" size={18} />{nhapTra ? 'Huỷ nháp' : 'Xoá lần trả'}
+              </button>
+            )}
           </div>
         </Sheet>
-      )}
+        );
+      })()}
       {suaTra && (
         <PaymentDialog supplierId={supplier.id} supplierName={supplier.name}
                        editing={{

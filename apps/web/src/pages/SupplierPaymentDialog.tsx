@@ -12,6 +12,9 @@ import { FormEvent, useEffect, useState, type ReactNode } from 'react';
 import { api, extractError } from '../lib/api.ts';
 import { digitsOnly, formatMoneyInput } from '../lib/money-input.ts';
 import { useToast } from '../components/Toast.tsx';
+import { useConfirm } from '../components/ConfirmDialog.tsx';
+import { useAuth } from '../lib/auth-context.tsx';
+import { laNguoiLapNhap } from '../lib/delivery-draft.ts';
 import { C } from '../lib/online-ui.ts';
 import { Dropdown } from '../components/ui/Dropdown.tsx';
 import { DateField } from '../components/ui/Calendar.tsx';
@@ -58,7 +61,7 @@ export function useQrNguon(): QrNguon[] | null {
   useEffect(() => {
     let huy = false;
     api
-      .get<{ data: { items: QrNguon[] } }>('/admin/payment-qr')
+      .get<{ data: { items: QrNguon[] } }>('/suppliers/payments/accounts')
       .then((r) => {
         const items = r.data.data.items;
         if (!huy) setDs([...items.filter((q) => q.is_active), ...items.filter((q) => !q.is_active)]);
@@ -73,6 +76,34 @@ export function useQrNguon(): QrNguon[] | null {
     };
   }, [toast]);
   return ds;
+}
+
+/** Admin DUYỆT một lần trả nháp (2026-12-21) — dùng chung cho chi tiết NCC và tab Chuyển khoản.
+ *
+ *  Hai nhịp như ghi mới: server thấy lần trả trùng (cùng NCC, cùng tiền, lệch ≤ 1 ngày) thì trả
+ *  409 `PAYMENT_DUPLICATE`, hỏi lại một lần rồi mới duyệt. Trả `true` khi đã duyệt xong. */
+export async function duyetLanTra(
+  paymentId: string,
+  confirm: (o: { title?: string; message: ReactNode; confirmLabel?: string; cancelLabel?: string }) => Promise<boolean>,
+): Promise<boolean> {
+  const goi = (allow_duplicate?: boolean) =>
+    api.post(`/suppliers/payments/${paymentId}/approve`, allow_duplicate ? { allow_duplicate } : {});
+  try {
+    await goi();
+    return true;
+  } catch (err) {
+    const loi = extractError(err);
+    if (loi.code !== 'PAYMENT_DUPLICATE') throw err;
+    const vanDuyet = await confirm({
+      title: 'Có thể bị trừ nợ hai lần',
+      message: loi.message,
+      confirmLabel: 'Vẫn duyệt',
+      cancelLabel: 'Không duyệt',
+    });
+    if (!vanDuyet) return false;
+    await goi(true);
+    return true;
+  }
 }
 
 export function PaymentDialog({
@@ -95,6 +126,9 @@ export function PaymentDialog({
   onSaved: () => void;
 }) {
   const toast = useToast();
+  const confirm = useConfirm();
+  // Role Báo cáo ghi ra NHÁP (2026-12-21): server tự ép về chờ duyệt, ở đây chỉ đổi lời cho đúng.
+  const lapNhap = laNguoiLapNhap(useAuth().user);
   const qr = useQrNguon();
   const [nccId, setNccId] = useState(editing?.supplier_id ?? supplierId ?? '');
   const [paidOn, setPaidOn] = useState(editing?.paid_on ?? todayVn());
@@ -164,8 +198,30 @@ export function PaymentDialog({
         await api.put(`/suppliers/payments/${editing.payment_id}`, { ...body, supplier_id: nccId });
         toast.push('success', `Đã sửa lần trả ${vnd(tien)}đ cho ${tenNcc}`);
       } else {
-        await api.post(`/suppliers/${nccId}/payments`, body);
-        toast.push('success', `Đã ghi trả ${vnd(tien)}đ cho ${tenNcc}`);
+        const ghi = (allow_duplicate?: boolean) =>
+          api.post(`/suppliers/${nccId}/payments`, allow_duplicate ? { ...body, allow_duplicate } : body);
+        try {
+          await ghi();
+        } catch (err) {
+          // Admin ghi trùng một lần trả đã có (thường là NHÁP report vừa gửi) — server nêu rõ dòng
+          // trùng, hỏi lại một nhịp rồi mới ghi (chủ quán chốt 2026-12-21).
+          const loi = extractError(err);
+          if (loi.code !== 'PAYMENT_DUPLICATE') throw err;
+          const vanGhi = await confirm({
+            title: 'Có thể bị ghi trùng',
+            message: loi.message,
+            confirmLabel: 'Vẫn ghi',
+            cancelLabel: 'Không ghi',
+          });
+          if (!vanGhi) return;
+          await ghi(true);
+        }
+        toast.push(
+          'success',
+          lapNhap
+            ? `Đã gửi lần trả ${vnd(tien)}đ cho ${tenNcc} — chờ admin duyệt`
+            : `Đã ghi trả ${vnd(tien)}đ cho ${tenNcc}`,
+        );
       }
       onSaved();
     } catch (err) {
@@ -182,19 +238,32 @@ export function PaymentDialog({
     // (nhiều tài khoản CK). Trước là `Modal` riêng — nút Lưu trôi tận cuối, phải cuộn mới thấy.
     // Nút Lưu nằm NGOÀI <form> (footer của Sheet) nên nối bằng thuộc tính `form`.
     <Sheet
-      title={editing ? 'Sửa lần trả tiền' : 'Trả tiền nhà cung cấp'}
+      title={
+        editing
+          ? lapNhap ? 'Sửa lần trả nháp' : 'Sửa lần trả tiền'
+          : lapNhap ? 'Ghi trả tiền (nháp chờ duyệt)' : 'Trả tiền nhà cung cấp'
+      }
       onClose={onClose}
       giuaKhiRong
       footer={
         <div className="ds-foot">
           <button type="submit" form="ncc-pay-form" className="ds-btn ds-btn--primary" disabled={saving}>
-            {saving ? 'Đang lưu…' : amountNum > 0 ? `Lưu · trả ${amountNum.toLocaleString('vi-VN')}đ` : 'Lưu'}
+            {saving
+              ? 'Đang lưu…'
+              : `${lapNhap ? 'Gửi duyệt' : 'Lưu'}${amountNum > 0 ? ` · trả ${amountNum.toLocaleString('vi-VN')}đ` : ''}`}
           </button>
         </div>
       }
     >
       <form id="ncc-pay-form" onSubmit={save} style={{ padding: '4px 16px 8px', overflowY: 'auto' }}
             aria-label={editing ? `Sửa lần trả ${tenNcc}` : `Ghi nhận thanh toán ${tenNcc}`}>
+        {lapNhap && (
+          // Nói rõ ngay đầu hộp: người lập nháp cần biết số này CHƯA trừ vào nợ, không thì họ ghi
+          // xong nhìn công nợ không đổi lại tưởng lỗi rồi ghi thêm lần nữa.
+          <p style={{ margin: '0 0 12px', padding: '10px 12px', borderRadius: 10, background: C.accentSoft, fontSize: 15 }}>
+            Lần trả này là <b>nháp</b> — chưa trừ vào công nợ cho tới khi admin duyệt.
+          </p>
+        )}
         {supplierId && (
           <p style={{ margin: '0 0 14px', fontSize: 15, color: C.muted }}>
             {supplierName}{suggested > 0 && !editing ? ` · còn nợ ${suggested.toLocaleString('vi-VN')}đ` : ''}

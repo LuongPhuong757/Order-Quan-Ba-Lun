@@ -10,7 +10,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import type { Request } from 'express';
 import { PaymentsService } from './payments.service.js';
 import { DeliveriesService } from './deliveries.service.js';
@@ -26,6 +26,23 @@ class CreatePaymentDto {
   /** `payment_qr_accounts.id` — bắt buộc khi chuyển khoản (2026-10-15), xem `paid-from.ts`. */
   @IsOptional() @IsString() @MaxLength(36) paid_from_account_id?: string | null;
   @IsOptional() @IsString() @MaxLength(255) note?: string | null;
+  /** Admin đã thấy cảnh báo trùng (409 `PAYMENT_DUPLICATE`) và bấm "Vẫn ghi". */
+  @IsOptional() @IsBoolean() allow_duplicate?: boolean;
+}
+
+class ApprovePaymentDto {
+  @IsOptional() @IsBoolean() allow_duplicate?: boolean;
+}
+
+/** Người đang thao tác, KÈM role — service dựa vào role để biết đây là lần trả NHÁP (role Báo
+ *  cáo) hay lần trả thật (admin). Xem `payment-draft.ts`. */
+function actorOf(req: Request) {
+  return {
+    id: req.user!.sub,
+    full_name: req.user!.full_name,
+    is_owner: req.user!.is_owner,
+    role: req.user!.role,
+  };
 }
 
 /** Sửa một lần trả — gửi ĐỦ mọi trường, không vá từng phần: màn sửa luôn có sẵn cả dòng, và
@@ -48,9 +65,10 @@ class OpeningBalanceDto {
 
 /** Công nợ nhà cung cấp (bước 3).
  *
- * ĐỌC + ghi thanh toán: admin. Không mở cho role `order` như màn nhập phiếu — nhập hàng là việc
- * hằng ngày của nhân viên, còn trả tiền cho NCC thì không.
- * ĐẶT SỐ DƯ ĐẦU KỲ: chỉ owner (M3.D-40).
+ * ĐỌC: admin + role Báo cáo. GHI thanh toán: admin — và từ 2026-12-21 role Báo cáo ghi được lần
+ * trả NHÁP (ghi/sửa/xoá đi qua `ReportGuard`, luật chặn thật nằm ở service: nháp của mình, còn chờ
+ * duyệt). DUYỆT nháp và đặt số dư đầu kỳ: chỉ admin. Role `order` không đụng được gì ở đây —
+ * nhập hàng là việc hằng ngày của nhân viên, còn trả tiền cho NCC thì không.
  */
 @Controller('suppliers')
 @UseGuards(JwtAuthGuard)
@@ -71,6 +89,20 @@ export class PaymentsController {
     return { data: await this.svc.balanceOf(id) };
   }
 
+  /** Badge đỏ trên mục NCC — cộng với số phiếu nhập chờ duyệt ở web. Khai TRƯỚC `:id/...`. */
+  @Get('payments/pending-count')
+  @UseGuards(ReportGuard)
+  async pendingCount() {
+    return { data: { count: await this.svc.pendingCount() } };
+  }
+
+  /** Tài khoản nguồn cho hộp ghi trả tiền — admin + role Báo cáo. Xem `paidFromAccounts`. */
+  @Get('payments/accounts')
+  @UseGuards(ReportGuard)
+  async paidFromAccounts() {
+    return { data: { items: await this.svc.paidFromAccounts() } };
+  }
+
   @Get(':id/payments')
   @UseGuards(ReportGuard)
   async list(@Param('id') id: string) {
@@ -79,13 +111,10 @@ export class PaymentsController {
 
   @Post(':id/payments')
   @HttpCode(201)
-  @UseGuards(AdminGuard)
+  // ReportGuard chứ không AdminGuard (2026-12-21): role Báo cáo ghi được — luôn ra NHÁP.
+  @UseGuards(ReportGuard)
   async create(@Param('id') id: string, @Body() dto: CreatePaymentDto, @Req() req: Request) {
-    const payment = await this.svc.create(
-      { supplier_id: id, ...dto },
-      { id: req.user!.sub, full_name: req.user!.full_name, is_owner: req.user!.is_owner },
-      DeliveriesService.today(),
-    );
+    const payment = await this.svc.create({ supplier_id: id, ...dto }, actorOf(req), DeliveriesService.today());
     return { data: payment };
   }
 
@@ -95,16 +124,25 @@ export class PaymentsController {
    * nhưng không đụng nhau: các đường kia kết thúc bằng một chữ CỐ ĐỊNH, còn ở đây đoạn đầu cố
    * định là `payments` và đoạn sau là uuid — không id nào trùng mấy chữ đó. */
   @Put('payments/:paymentId')
-  @UseGuards(AdminGuard)
-  async update(@Param('paymentId') paymentId: string, @Body() dto: UpdatePaymentDto) {
-    return { data: await this.svc.update(paymentId, dto, DeliveriesService.today()) };
+  @UseGuards(ReportGuard)
+  async update(@Param('paymentId') paymentId: string, @Body() dto: UpdatePaymentDto, @Req() req: Request) {
+    return { data: await this.svc.update(paymentId, dto, actorOf(req), DeliveriesService.today()) };
   }
 
+  /** Xoá lần trả ghi nhầm — với role Báo cáo đây là "Huỷ nháp" của chính mình. */
   @Delete('payments/:paymentId')
-  @UseGuards(AdminGuard)
-  async remove(@Param('paymentId') paymentId: string) {
-    await this.svc.remove(paymentId);
+  @UseGuards(ReportGuard)
+  async remove(@Param('paymentId') paymentId: string, @Req() req: Request) {
+    await this.svc.remove(paymentId, actorOf(req));
     return { data: { ok: true } };
+  }
+
+  /** Admin DUYỆT lần trả nháp → trừ vào công nợ (2026-12-21). Audit: `supplier.payment_approved`. */
+  @Post('payments/:paymentId/approve')
+  @HttpCode(200)
+  @UseGuards(AdminGuard)
+  async approve(@Param('paymentId') paymentId: string, @Body() dto: ApprovePaymentDto, @Req() req: Request) {
+    return { data: await this.svc.approve(paymentId, actorOf(req), { allow_duplicate: dto?.allow_duplicate }) };
   }
 
   /** M3.D-40, nới cho admin 2026-09-07 theo yêu cầu chủ quán (trước đó là `OwnerGuard`).

@@ -37,6 +37,12 @@ const DRAFT_WRITE_PATTERNS: RegExp[] = [
   /^PUT \/supplier-deliveries\/[^/]+$/,
   /^POST \/supplier-deliveries\/[^/]+\/(cancel|photos)$/,
   /^DELETE \/supplier-deliveries\/photos\/[^/]+$/,
+  // Lần trả tiền NCC NHÁP (2026-12-21) — cùng lý lẽ với phiếu nhập nháp ở trên. Hàng rào thật nằm
+  // ở `PaymentsService` (`laNguoiGhiNhap`, `assertNhapTraCuaMinh`): lần trả role này ghi luôn ở
+  // CHỜ DUYỆT và chỉ đụng được nháp của chính mình. Cố ý KHÔNG có `/approve` — duyệt là việc admin.
+  /^POST \/suppliers\/[^/]+\/payments$/,
+  /^PUT \/suppliers\/payments\/[^/]+$/,
+  /^DELETE \/suppliers\/payments\/[^/]+$/,
 ];
 
 /** Bỏ query string và dấu `/` thừa ở cuối để so khớp allowlist cho ổn định.

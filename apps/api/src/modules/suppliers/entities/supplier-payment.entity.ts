@@ -14,6 +14,13 @@ import { dateToMsTransformer } from '../../auth/entities/user.entity.js';
 
 export type PaymentMethod = 'CASH' | 'TRANSFER';
 
+/** Trạng thái một lần trả (2026-12-21, chủ quán chốt):
+ * - `CONFIRMED`: đã vào sổ — trừ vào công nợ, vào thống kê, vào dòng tiền tài khoản.
+ * - `PENDING_REVIEW`: NHÁP do role Báo cáo ghi — CHƯA trừ đồng nào, đợi admin bấm Duyệt.
+ *
+ * Huỷ nháp = XOÁ dòng (cùng lệ xoá lần trả ghi nhầm), nên không có trạng thái `CANCELLED`. */
+export type PaymentStatus = 'CONFIRMED' | 'PENDING_REVIEW';
+
 @Entity('supplier_payments')
 // Truy vấn duy nhất của bảng này là "NCC này đã trả bao nhiêu, từ ngày nào" — dùng cho cả công
 // nợ lẫn danh sách thanh toán trong chi tiết NCC.
@@ -58,6 +65,22 @@ export class SupplierPayment {
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   note!: string | null;
+
+  /** Mặc định `CONFIRMED`: mọi dòng có trước 2026-12-21 (đều do admin ghi) tự là đã vào sổ khi
+   *  `synchronize` thêm cột — công nợ hiện tại không đổi một đồng. Xem `PaymentStatus`.
+   *
+   *  MỌI chỗ cộng "đã trả" phải lọc `status = 'CONFIRMED'`: `PaymentsService.balances/balanceOf`,
+   *  `DeliveriesService.balanceNow`, `SupplierReportsService.debtFlow/accountFlow`. Quên một chỗ
+   *  là nháp chưa duyệt đã kéo tụt nợ ở màn đó mà không ai biết. */
+  @Column({ type: 'varchar', length: 16, default: 'CONFIRMED' })
+  status!: PaymentStatus;
+
+  /** Admin đã bấm Duyệt nháp — NULL với lần trả admin tự ghi (vào sổ ngay, không qua duyệt). */
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  approved_by_name!: string | null;
+
+  @Column({ type: 'datetime', precision: 6, nullable: true, transformer: dateToMsTransformer })
+  approved_at!: number | null;
 
   @Column({ type: 'varchar', length: 36, nullable: true })
   created_by_user_id!: string | null;

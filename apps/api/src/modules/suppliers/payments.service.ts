@@ -1,5 +1,5 @@
 // Thanh toán cho NCC + công nợ (M3.D-39→41, bước 3 của Milestone 3).
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Supplier } from './entities/supplier.entity.js';
@@ -10,8 +10,18 @@ import { computeBalance, type SupplierBalance } from './balance.js';
 import { assertNotFutureDate } from './future-date.js';
 import { PaymentQrAccount } from '../settings/entities/payment-qr-account.entity.js';
 import { resolvePaidFrom } from './paid-from.js';
+import {
+  assertKhongTrung,
+  assertNhapTraCuaMinh,
+  laNguoiGhiNhap,
+  timTrung,
+  trangThaiKhiGhi,
+  TRUNG_LECH_NGAY,
+  type PaymentLite,
+} from './payment-draft.js';
 
-export type Actor = { id: string; full_name: string; is_owner?: boolean };
+/** `role` (2026-12-21): role Báo cáo ghi lần trả NHÁP — xem `payment-draft.ts`. */
+export type Actor = { id: string; full_name: string; is_owner?: boolean; role?: string | null };
 
 export type BalanceRow = SupplierBalance & { supplier_id: string };
 
@@ -31,6 +41,10 @@ export type SupplierBalanceDetail = SupplierBalance & {
     created_at: number;
   }>;
   counted_payments: Array<{ id: string; date: string; amount: number; method: string }>;
+  /** Tổng các lần trả NHÁP đang chờ duyệt (2026-12-21) — KHÔNG nằm trong `paid`/`balance`. Màn
+   *  hình hiện dòng "Có Xđ đang chờ duyệt" để người đối chiếu không tưởng tiền đã trả bị mất. */
+  pending_paid: number;
+  pending_count: number;
 };
 
 @Injectable()
@@ -76,6 +90,8 @@ export class PaymentsService {
       .select('p.supplier_id', 'supplier_id')
       .addSelect('SUM(p.amount)', 'total')
       // Cùng lý lẽ với phiếu: MỌI lần trả đều trừ vào nợ, kể cả lần trả trước mốc số dư đầu kỳ.
+      // Nhưng chỉ lần trả ĐÃ DUYỆT — nháp của role Báo cáo chưa trừ đồng nào (2026-12-21).
+      .where("p.status = 'CONFIRMED'")
       .groupBy('p.supplier_id')
       .getRawMany<{ supplier_id: string; total: string | null }>();
 
@@ -112,10 +128,13 @@ export class PaymentsService {
     const s = await this.supplierRepo.findOne({ where: { id: supplier_id } });
     if (!s) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Nhà cung cấp không tồn tại' });
 
-    const [deliveries, payments] = await Promise.all([
+    const [deliveries, allPayments] = await Promise.all([
       this.deliveryRepo.find({ where: { supplier_id, status: 'CONFIRMED' } }),
       this.paymentRepo.find({ where: { supplier_id } }),
     ]);
+    // Một lượt đọc, tách hai phần ở đây: nháp đứng NGOÀI công thức công nợ (2026-12-21).
+    const payments = allPayments.filter((p) => p.status === 'CONFIRMED');
+    const pending = allPayments.filter((p) => p.status === 'PENDING_REVIEW');
 
     const base = computeBalance({
       opening_balance: Number(s.opening_balance ?? 0),
@@ -156,7 +175,89 @@ export class PaymentsService {
           method: p.method,
         })),
       ),
+      pending_paid: pending.reduce((sum, p) => sum + p.amount, 0),
+      pending_count: pending.length,
     };
+  }
+
+  /** Tài khoản của quán để chọn "tiền đi từ đâu" trong hộp ghi trả tiền (2026-12-21).
+   *
+   *  Vì sao không dùng `/admin/payment-qr`: endpoint đó là màn CÀI ĐẶT (AdminGuard), mà từ nay role
+   *  Báo cáo cũng ghi lần trả nháp. Ở đây chỉ trả đúng mấy trường hộp thoại cần — không có ảnh QR,
+   *  tiền tố nội dung CK hay người sửa. Đủ MỌI mã, kể cả mã "ngừng dùng": xem `useQrNguon` ở web. */
+  async paidFromAccounts() {
+    const rows = await this.qrRepo.find({ order: { sort_order: 'ASC', created_at: 'ASC' } });
+    return rows.map((r) => ({
+      id: r.id,
+      label: r.label,
+      bank_name: r.bank_name,
+      account_no: r.account_no,
+      is_hkd: r.is_hkd,
+      is_active: r.is_active,
+    }));
+  }
+
+  /** Số lần trả NHÁP đang chờ admin duyệt — cộng vào badge đỏ trên mục NCC (2026-12-21). */
+  async pendingCount(): Promise<number> {
+    return this.paymentRepo.count({ where: { status: 'PENDING_REVIEW' } });
+  }
+
+  /** Các lần trả của CÙNG NCC quanh ngày đó — đầu vào cho `timTrung`. Một câu nhỏ: một NCC chỉ có
+   *  vài lần trả trong 3 ngày. */
+  private async nearby(supplier_id: string, paid_on: string): Promise<PaymentLite[]> {
+    const shift = (d: number) =>
+      new Date(Date.parse(`${paid_on}T00:00:00Z`) + d * 86_400_000).toISOString().slice(0, 10);
+    const rows = await this.paymentRepo
+      .createQueryBuilder('p')
+      .where('p.supplier_id = :supplier_id', { supplier_id })
+      .andWhere('p.paid_on BETWEEN :from AND :to', {
+        from: shift(-TRUNG_LECH_NGAY),
+        to: shift(TRUNG_LECH_NGAY),
+      })
+      .getMany();
+    return rows.map((p) => ({
+      id: p.id,
+      supplier_id: p.supplier_id,
+      paid_on: toDateString(p.paid_on) ?? '',
+      amount: p.amount,
+      status: p.status,
+      created_by_name: p.created_by_name,
+    }));
+  }
+
+  /** Cảnh báo trùng CHỈ cho admin (chủ quán chốt 2026-12-21): admin là người cuối cùng đẩy số vào
+   *  sổ. Người lập nháp không bị hỏi — nháp của họ đằng nào cũng qua tay admin duyệt. */
+  private async checkTrung(
+    target: { id?: string; supplier_id: string; paid_on: string; amount: number },
+    actor: Actor,
+    allowDuplicate: boolean | undefined,
+  ): Promise<void> {
+    if (laNguoiGhiNhap(actor) || allowDuplicate) return;
+    assertKhongTrung(timTrung(target, await this.nearby(target.supplier_id, target.paid_on)), false);
+  }
+
+  /** Admin DUYỆT một lần trả nháp → vào sổ, trừ vào công nợ từ giờ (2026-12-21).
+   *
+   *  `paid_on` giữ nguyên ngày người lập nháp ghi: đó là ngày tiền thật sự rời quán, không phải
+   *  ngày admin rảnh tay bấm duyệt. Admin muốn sửa thì sửa trước rồi duyệt. */
+  async approve(id: string, actor: Actor, opts: { allow_duplicate?: boolean } = {}): Promise<SupplierPayment> {
+    const p = await this.paymentRepo.findOne({ where: { id } });
+    if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Không tìm thấy lần thanh toán' });
+    if (p.status !== 'PENDING_REVIEW') {
+      throw new ConflictException({
+        code: 'PAYMENT_NOT_PENDING',
+        message: 'Lần trả này đã được duyệt rồi — tải lại trang để xem.',
+      });
+    }
+    const paid_on = toDateString(p.paid_on) ?? '';
+    await this.checkTrung({ id: p.id, supplier_id: p.supplier_id, paid_on, amount: p.amount }, actor, opts.allow_duplicate);
+    const saved = await this.paymentRepo.save({
+      ...p,
+      status: 'CONFIRMED' as const,
+      approved_by_name: actor.full_name,
+      approved_at: Date.now(),
+    });
+    return { ...saved, paid_on };
   }
 
   async list(supplier_id: string): Promise<SupplierPayment[]> {
@@ -176,6 +277,8 @@ export class PaymentsService {
       /** Bắt buộc khi `method = 'TRANSFER'` — xem `paid-from.ts`. */
       paid_from_account_id?: string | null;
       note?: string | null;
+      /** Admin đã thấy cảnh báo trùng và bấm "Vẫn ghi". */
+      allow_duplicate?: boolean;
     },
     actor: Actor,
     today: string,
@@ -203,14 +306,19 @@ export class PaymentsService {
       input.paid_from_account_id,
       await this.findQr(method === 'TRANSFER' ? input.paid_from_account_id : null),
     );
+    const paid_on = input.paid_on || today;
+    const amount = Math.round(input.amount);
+    await this.checkTrung({ supplier_id: input.supplier_id, paid_on, amount }, actor, input.allow_duplicate);
     return this.paymentRepo.save(
       this.paymentRepo.create({
         supplier_id: input.supplier_id,
-        paid_on: input.paid_on || today,
-        amount: Math.round(input.amount),
+        paid_on,
+        amount,
         method,
         ...paidFrom,
         note: input.note?.trim() || null,
+        // Role Báo cáo → NHÁP chờ duyệt; admin → vào sổ ngay như trước 2026-12-21.
+        status: trangThaiKhiGhi(actor),
         created_by_user_id: actor.id,
         created_by_name: actor.full_name,
       }),
@@ -235,10 +343,13 @@ export class PaymentsService {
       paid_from_account_id?: string | null;
       note?: string | null;
     },
+    actor: Actor,
     today: string,
   ): Promise<SupplierPayment> {
     const p = await this.paymentRepo.findOne({ where: { id } });
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Không tìm thấy lần thanh toán' });
+    // Người lập nháp: chỉ nháp CỦA MÌNH, còn chờ duyệt. Sửa xong vẫn là nháp (status giữ nguyên).
+    assertNhapTraCuaMinh(p, actor);
 
     if (input.supplier_id !== p.supplier_id) {
       // Chuyển sang NCC khác thì NCC đó phải còn hoạt động — cùng luật với ghi mới. Giữ NCC cũ
@@ -277,9 +388,12 @@ export class PaymentsService {
 
   /** Xoá một lần trả tiền ghi nhầm. Xoá hẳn chứ không xoá mềm: dòng tiền ghi nhầm để lại trong
    * sổ chỉ làm người đối chiếu bối rối, và audit log đã giữ vết ai xoá lúc nào. */
-  async remove(id: string): Promise<void> {
+  async remove(id: string, actor: Actor): Promise<void> {
     const p = await this.paymentRepo.findOne({ where: { id } });
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Không tìm thấy lần thanh toán' });
+    // Huỷ nháp = xoá (2026-12-21). Khoản ngân hàng đã khớp với nháp tự rơi về "Chưa rõ" — SQL
+    // phân loại ở sổ webhook kiểm lần trả còn tồn tại (`NCC_SQL`), không cần gỡ khớp riêng.
+    assertNhapTraCuaMinh(p, actor);
     await this.paymentRepo.delete(id);
   }
 
