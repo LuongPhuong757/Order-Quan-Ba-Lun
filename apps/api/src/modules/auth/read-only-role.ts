@@ -43,6 +43,12 @@ const DRAFT_WRITE_PATTERNS: RegExp[] = [
   /^POST \/suppliers\/[^/]+\/payments$/,
   /^PUT \/suppliers\/payments\/[^/]+$/,
   /^DELETE \/suppliers\/payments\/[^/]+$/,
+  // Map khoản tiền ở Sổ ngân hàng (2026-12-21, chủ quán cho report làm): gán tiền vào vào đơn,
+  // khớp tiền ra với lần trả NCC. Map không đổi tiền (chỉ đánh dấu đã đối chiếu) nên report làm
+  // luôn, không qua nháp. CHỈ POST: khoản đã gán thì report không gỡ/đổi được (kể cả do chính mình
+  // gán nhầm) — nhờ admin; POST lên khoản đã gán bị controller chặn (`chanDaGan`).
+  // Cố ý KHÔNG có `/outside` — đánh dấu tiền riêng của chủ là việc admin.
+  /^POST \/payments\/transactions\/[^/]+\/(assign|ncc)$/,
 ];
 
 /** Bỏ query string và dấu `/` thừa ở cuối để so khớp allowlist cho ổn định.

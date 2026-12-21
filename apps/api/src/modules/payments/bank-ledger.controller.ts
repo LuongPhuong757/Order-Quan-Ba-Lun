@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, NotFoundException, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { apiOk, type ApiOk } from '@order/utils';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
+import { ReportGuard } from '../auth/guards/report.guard.js';
 import { BankTransaction } from './entities/bank-transaction.entity.js';
 import { PaymentQrAccount } from '../settings/entities/payment-qr-account.entity.js';
 import { accountLabelMap } from './account-label.js';
@@ -13,6 +14,7 @@ import {
   LINKED_ORDER_SQL,
   NOT_SHOP_SQL,
   OPEN_TABLE_SQL,
+  OUTSIDE_SQL,
   UNMATCHED_SQL,
   UNSURE_OUT_SQL,
   type LedgerBucket,
@@ -96,13 +98,21 @@ export type LedgerSummary = {
 /**
  * Sổ webhook ngân hàng (2026-09-23) — nhật ký thô mọi lần SePay gọi tới.
  *
- * CHỈ ADMIN. Đọc thô + nối bàn (2026-10-15) + gán/gỡ tay tiền lạ vào đơn (xem `BankLedgerLinkService`).
+ * Đọc thô + nối bàn (2026-10-15) + gán/gỡ tay tiền lạ vào đơn (xem `BankLedgerLinkService`).
+ *
+ * AI DÙNG ĐƯỢC (chủ quán chốt 2026-12-21): admin + role Báo cáo. Report xem và map (gán/gỡ đơn,
+ * khớp/gỡ lần trả NCC — map của ai cũng gỡ được), nhưng:
+ *  - KHÔNG thấy khoản "ngoài quán" — đó là tiền riêng của chủ. Ẩn khỏi danh sách, số tổng, ô đếm
+ *    và chip tài khoản; lọt qua cả con số tổng thì ẩn dòng cũng vô nghĩa. Xem `anNgoaiQuan`.
+ *  - KHÔNG đánh dấu / bỏ đánh dấu "ngoài quán" — hai route đó giữ `AdminGuard`.
+ * Ghi được ở đây còn nhờ whitelist `DRAFT_WRITE_PATTERNS` (`read-only-role.ts`); thiếu nó thì
+ * `JwtAuthGuard` chặn mọi lệnh ghi của report trước khi tới guard của route.
  *
  * ⚠ Chỉ thấy tài khoản đã nối với cổng. Khách chuyển sang tài khoản chưa nối hoặc sang người lạ
  * thì KHÔNG có dòng nào ở đây — ca đó lộ ra ở cột "Xác thực" của màn Lịch sử.
  */
 @Controller('payments')
-@UseGuards(JwtAuthGuard, AdminGuard)
+@UseGuards(JwtAuthGuard, ReportGuard)
 export class BankLedgerController {
   constructor(
     @InjectRepository(BankTransaction) private readonly txns: Repository<BankTransaction>,
@@ -130,6 +140,7 @@ export class BankLedgerController {
     @Query('status') status?: string,
     @Query('page') page?: string,
     @Query('page_size') pageSize?: string,
+    @Req() req?: Request,
   ): Promise<ApiOk<{
     items: WebhookRow[];
     total: number;
@@ -149,6 +160,8 @@ export class BankLedgerController {
     const qb = this.txns
       .createQueryBuilder('t')
       .where('t.occurred_at BETWEEN :from AND :to', { from: new Date(fromMs), to: new Date(toMs) });
+    const an = anNgoaiQuan(req);
+    if (an) qb.andWhere(`NOT ${OUTSIDE_SQL}`);
     if (account) qb.andWhere('t.account_no = :acc', { acc: account });
     if (direction === 'in' || direction === 'out') qb.andWhere('t.direction = :dir', { dir: direction });
     if (status === 'unmatched') qb.andWhere(UNMATCHED_SQL);
@@ -186,7 +199,7 @@ export class BankLedgerController {
     const [links, cls] = await Promise.all([this.links.linksFor(rows), this.classes.infoFor(rows.map((r) => r.id))]);
     // Cả bảng mã QR chỉ vài hàng — đọc hết rồi tra trong bộ nhớ, khỏi JOIN theo cột không đánh chỉ mục.
     const labels = accountLabelMap(await this.qrAccounts.find());
-    const banks = await this.banksInRange(fromMs, toMs);
+    const banks = await this.banksInRange(fromMs, toMs, an);
     return apiOk({
       items: rows.map((r) => ({
         id: r.id,
@@ -206,7 +219,7 @@ export class BankLedgerController {
       page: p,
       page_size: size,
       banks,
-      summary: await this.summary(fromMs, toMs, labels, banks, account),
+      summary: await this.summary(fromMs, toMs, labels, banks, account, an),
     });
   }
 
@@ -217,11 +230,16 @@ export class BankLedgerController {
     labels: Map<string, string>,
     banks: Array<{ account_no: string; name: string }>,
     account?: string,
+    /** Role Báo cáo: bỏ hẳn khoản ngoài quán khỏi MỌI con số — xem `anNgoaiQuan`. */
+    an = false,
   ): Promise<LedgerSummary> {
-    const inRange = () =>
-      this.txns
+    const inRange = () => {
+      const qb = this.txns
         .createQueryBuilder('t')
         .where('t.occurred_at BETWEEN :from AND :to', { from: new Date(fromMs), to: new Date(toMs) });
+      if (an) qb.andWhere(`NOT ${OUTSIDE_SQL}`);
+      return qb;
+    };
     /** Cùng kỳ, chỉ tài khoản đang lọc (nếu có). */
     const scoped = () => {
       const qb = inRange();
@@ -293,7 +311,8 @@ export class BankLedgerController {
   /** Đơn có thể nhận khoản tiền lạ `id` — đã thu, có CK, chưa ✓, đóng trong ±24 giờ quanh giờ
    *  tiền về; đúng số tiền lên đầu. */
   @Get('transactions/:id/candidates')
-  async candidates(@Param('id') id: string): Promise<ApiOk<{ items: Candidate[] }>> {
+  async candidates(@Param('id') id: string, @Req() req: Request): Promise<ApiOk<{ items: Candidate[] }>> {
+    await this.chanNgoaiQuan(id, req);
     return apiOk({ items: await this.links.candidates(id) });
   }
 
@@ -305,6 +324,7 @@ export class BankLedgerController {
     @Body() body: { order_id?: unknown },
     @Req() req: Request,
   ): Promise<ApiOk<{ bank_txn_id: string; order_id: string; amount: number; table: string }>> {
+    await this.chanDaGan(id, req, 'stray');
     const orderId = typeof body?.order_id === 'string' ? body.order_id.trim() : '';
     return apiOk(
       await this.links.assign(id, orderId, { id: req.user?.sub ?? null, name: req.user?.full_name ?? null }),
@@ -313,13 +333,15 @@ export class BankLedgerController {
 
   /** Gỡ gán — khoản tiền quay về "Chưa khớp". Vết ở `audit_log` (`bank_txn.unassigned`). */
   @Delete('transactions/:id/assign')
-  async unassign(@Param('id') id: string): Promise<ApiOk<{ bank_txn_id: string; order_id: string }>> {
+  async unassign(@Param('id') id: string, @Req() req: Request): Promise<ApiOk<{ bank_txn_id: string; order_id: string }>> {
+    await this.chanNgoaiQuan(id, req);
     return apiOk(await this.links.unassign(id));
   }
 
   /** Lần trả NCC (chuyển khoản, ±3 ngày, chưa khớp) có thể là khoản tiền ra `id`. */
   @Get('transactions/:id/ncc-candidates')
-  async nccCandidates(@Param('id') id: string): Promise<ApiOk<{ items: NccCandidate[] }>> {
+  async nccCandidates(@Param('id') id: string, @Req() req: Request): Promise<ApiOk<{ items: NccCandidate[] }>> {
+    await this.chanNgoaiQuan(id, req);
     return apiOk({ items: await this.classes.nccCandidates(id) });
   }
 
@@ -331,6 +353,7 @@ export class BankLedgerController {
     @Body() body: { supplier_payment_id?: unknown },
     @Req() req: Request,
   ): Promise<ApiOk<{ bank_txn_id: string; supplier_payment_id: string }>> {
+    await this.chanDaGan(id, req, 'unsure');
     const pid = typeof body?.supplier_payment_id === 'string' ? body.supplier_payment_id.trim() : '';
     return apiOk(await this.classes.assignNcc(id, pid, byOf(req)));
   }
@@ -338,18 +361,22 @@ export class BankLedgerController {
   /** Gỡ khớp NCC — khoản về "Chưa rõ", máy không tự khớp lại. */
   @Delete('transactions/:id/ncc')
   async clearNcc(@Param('id') id: string, @Req() req: Request): Promise<ApiOk<{ bank_txn_id: string; supplier_payment_id: string | null }>> {
+    await this.chanNgoaiQuan(id, req);
     return apiOk(await this.classes.clearNcc(id, byOf(req)));
   }
 
-  /** Đánh dấu "không phải tiền quán" (tiền lạ hoặc tiền ra chưa rõ). */
+  /** Đánh dấu "không phải tiền quán" (tiền lạ hoặc tiền ra chưa rõ). CHỈ admin — report không
+   *  được tự quyết khoản nào là tiền riêng của chủ (chốt 2026-12-21). */
   @Post('transactions/:id/outside')
+  @UseGuards(AdminGuard)
   @HttpCode(200)
   async markOutside(@Param('id') id: string, @Req() req: Request): Promise<ApiOk<{ bank_txn_id: string }>> {
     return apiOk(await this.classes.markOutside(id, byOf(req)));
   }
 
-  /** Bỏ đánh dấu ngoài quán. */
+  /** Bỏ đánh dấu ngoài quán. CHỈ admin, cùng lý do trên. */
   @Delete('transactions/:id/outside')
+  @UseGuards(AdminGuard)
   async unmarkOutside(@Param('id') id: string): Promise<ApiOk<{ bank_txn_id: string }>> {
     return apiOk(await this.classes.unmarkOutside(id));
   }
@@ -361,14 +388,49 @@ export class BankLedgerController {
    * `gateway` (payload lạ, hoặc dòng bơm tay lúc thử) là cả ô lọc tụt về hiện số tài khoản trần.
    * Quét 20 hàng gần nhất là quá đủ để vượt qua vài dòng như vậy.
    */
-  private async banksInRange(fromMs: number, toMs: number) {
-    const accs = await this.txns
+  /**
+   * Role Báo cáo không được đụng khoản ngoài quán — kể cả khi đoán được id (danh sách đã ẩn nó, nhưng
+   * id lộ ra ở log / link cũ). Trả 404 như thể không có, để không xác nhận khoản đó tồn tại.
+   */
+  private async chanNgoaiQuan(id: string, req: Request): Promise<void> {
+    if (!anNgoaiQuan(req)) return;
+    const n = await this.txns.createQueryBuilder('t').where('t.id = :id', { id }).andWhere(OUTSIDE_SQL).getCount();
+    if (n > 0) {
+      throw new NotFoundException({ code: 'BANK_TXN_HIDDEN', message: 'Không tìm thấy khoản tiền này.' });
+    }
+  }
+
+  /**
+   * Report chỉ được map khoản CHƯA GÁN (chủ quán chốt 2026-12-21): tiền vào phải đang "Chưa khớp"
+   * (`stray`), tiền ra phải đang "Chưa rõ" (`unsure`). Khoản đã gán — kể cả máy tự khớp, kể cả do
+   * chính report gán nhầm — chỉ admin gỡ/đổi; DELETE thì `read-only-role.ts` đã chặn từ cổng.
+   * Kiểm ở đây vì POST gán lên khoản đã gán là một cách "đổi" mapping mà không cần gỡ.
+   */
+  private async chanDaGan(id: string, req: Request, choPhep: LedgerBucket): Promise<void> {
+    await this.chanNgoaiQuan(id, req);
+    if (!anNgoaiQuan(req)) return;
+    const r = await this.txns
+      .createQueryBuilder('t')
+      .select(BUCKET_SQL, 'bucket')
+      .where('t.id = :id', { id })
+      .getRawOne<{ bucket: LedgerBucket }>();
+    if (r && r.bucket !== choPhep) {
+      throw new ForbiddenException({
+        code: 'BANK_TXN_LOCKED',
+        message: 'Khoản này đã được gán. Muốn gỡ hoặc đổi, nhờ admin.',
+      });
+    }
+  }
+
+  private async banksInRange(fromMs: number, toMs: number, an = false) {
+    const accQb = this.txns
       .createQueryBuilder('t')
       .select('t.account_no', 'account_no')
       .where('t.occurred_at BETWEEN :from AND :to', { from: new Date(fromMs), to: new Date(toMs) })
-      .andWhere('t.account_no IS NOT NULL')
-      .groupBy('t.account_no')
-      .getRawMany<{ account_no: string }>();
+      .andWhere('t.account_no IS NOT NULL');
+    // Report: tài khoản chỉ toàn khoản ngoài quán (tài khoản riêng của chủ) không hiện cả tên.
+    if (an) accQb.andWhere(`NOT ${OUTSIDE_SQL}`);
+    const accs = await accQb.groupBy('t.account_no').getRawMany<{ account_no: string }>();
 
     const out: Array<{ account_no: string; name: string }> = [];
     for (const a of accs) {
@@ -402,6 +464,11 @@ function bankNameOf(r: BankTransaction): string | null {
 function gatewayOf(r: BankTransaction): string | null {
   const g = (r.raw as { gateway?: unknown } | null)?.gateway;
   return typeof g === 'string' && g.trim() ? g.trim() : null;
+}
+
+/** Role Báo cáo → ẩn khoản ngoài quán. Owner cũ chưa gán role coi như admin (giống ReportGuard). */
+function anNgoaiQuan(req?: Request): boolean {
+  return req?.user?.role === 'report';
 }
 
 function byOf(req: Request): { id: string | null; name: string | null } {
