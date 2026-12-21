@@ -57,6 +57,10 @@ case "${1:-deploy}" in
     # trong ngày. Fail cả 5 lần thì exit 1 — KHÔNG đi tiếp, vì đi tiếp là build lại đúng
     # commit cũ rồi báo deploy thành công.
     rssh "cd $DEPLOY_PATH && CUR=\$(git rev-parse --abbrev-ref HEAD) && if [ \"\$CUR\" != '$PROD_BRANCH' ]; then echo \"❌ checkout trên VPS đang ở nhánh '\$CUR', không phải '$PROD_BRANCH'. Sửa: git -C $DEPLOY_PATH fetch origin --prune && git -C $DEPLOY_PATH checkout $PROD_BRANCH\"; exit 1; fi && PULLED=0 && for i in 1 2 3 4 5; do if git pull --ff-only origin $PROD_BRANCH; then PULLED=1; break; fi; echo \"git pull lần \$i thất bại (mạng VPS ↔ github.com chập chờn) — thử lại sau 10s\"; sleep 10; done && { [ \"\$PULLED\" = 1 ] || { echo '❌ 5 lần git pull đều thất bại — kiểm tra mạng VPS ra github.com'; exit 1; }; } && git log --oneline -1"
+    # MCP cho Claude (2026-12-21): .env.production sinh TRƯỚC ngày có MCP thì thiếu MCP_SECRET →
+    # container ordbl_mcp chết ngay lúc khởi động. Sinh bù đúng một lần, KHÔNG BAO GIỜ ghi đè:
+    # đổi khoá là cắt mọi kết nối Claude đang có. Không in giá trị ra log. Cùng cách deploy-dev.sh.
+    rssh "cd $DEPLOY_PATH && if grep -q '^MCP_SECRET=' .env.production; then echo '= MCP_SECRET đã có'; else echo \"MCP_SECRET=\$(openssl rand -base64 48 | tr -d /=+ | cut -c1-48)\" >> .env.production && echo '✓ đã sinh MCP_SECRET cho MCP (lần đầu)'; fi"
     echo "▶ rebuild Docker (chạy nền, log /tmp/deploy-build.log)…"
     # `sync-caddyfile` (2026-09-04) — BƯỚC BẮT BUỘC, đừng bỏ. Caddyfile được mount kiểu MỘT
     # FILE (./Caddyfile:/etc/caddy/Caddyfile). Bind mount một file bám theo inode, mà `git pull`
