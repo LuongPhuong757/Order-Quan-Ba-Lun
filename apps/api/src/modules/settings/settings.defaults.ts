@@ -203,6 +203,12 @@ export const SETTINGS_DEFAULTS: readonly SettingDefault[] = [
   { key: 'hkd_shift_cap_enabled', kind: 'bool', default: false },
   { key: 'hkd_shift_cap_vnd', kind: 'int', default: 6_000_000 },
   { key: 'hkd_shift_warn_vnd', kind: 'int', default: 5_000_000 },
+  // ── Trứng vịt lộn tự thêm theo nồi lẩu (2026-12-21) — luật ở `@order/schemas/auto-egg.ts` ──
+  // MẶC ĐỊNH TẮT (chủ quán chốt): deploy không được tự cộng thêm tiền vào bill của khách — chủ
+  // quán bật ở Cài đặt → Tại bàn. Key mới chưa có row trong DB nên fallback này CÓ hiệu lực.
+  { key: 'auto_egg_enabled', kind: 'bool', default: false },
+  // Số quả MỖI NỒI. Đọc từ màn gọi món của MỌI nhân viên qua `GET /orders/auto-egg-config`.
+  { key: 'auto_egg_per_pot', kind: 'int', default: 5 },
 ] as const;
 
 // Map key → giá trị đã parse. Dùng chung giữa SettingsService và SettingsController để
@@ -280,6 +286,10 @@ export type StoreSettingsMap = {
   hkd_shift_cap_vnd: number;
   /** Từ số này trở lên hộp thu tiền hiện dải vàng "sắp hết hạn mức". `0` = không cảnh báo. */
   hkd_shift_warn_vnd: number;
+  /** Tự thêm trứng vịt lộn vào giỏ khi nhân viên gọi món nhóm Set Lẩu. Mặc định TẮT. */
+  auto_egg_enabled: boolean;
+  /** Số quả trứng mỗi nồi lẩu. */
+  auto_egg_per_pot: number;
 };
 
 export const SETTINGS_DEFAULTS_MAP: StoreSettingsMap = Object.fromEntries(

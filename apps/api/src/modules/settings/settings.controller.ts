@@ -154,6 +154,10 @@ class UpdateSettingsDto {
   @IsOptional() hkd_shift_cap_enabled?: boolean;
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) hkd_shift_cap_vnd?: number;
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) hkd_shift_warn_vnd?: number;
+  // Trứng vịt lộn tự thêm theo nồi lẩu (2026-12-21) — xem settings.defaults.ts. Trần 20 quả/nồi:
+  // nhiều hơn chỉ có thể là gõ nhầm, và 20 × vài nồi đã chạm trần 99 phần một dòng của giỏ.
+  @IsOptional() auto_egg_enabled?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(20) auto_egg_per_pot?: number;
   @IsOptional() @IsInt() @Min(3) @Max(10) top_dishes_limit?: number;
   @IsOptional() @IsIn(['all', '30d', '7d', 'today']) top_dishes_window?: string;
   @IsOptional() @IsArray() @IsString({ each: true }) top_dishes_hidden_ids?: string[];
@@ -300,6 +304,8 @@ export class SettingsController {
       'hkd_shift_cap_enabled',
       'hkd_shift_cap_vnd',
       'hkd_shift_warn_vnd',
+      'auto_egg_enabled',
+      'auto_egg_per_pot',
     ] as const) {
       if (dto[key] !== undefined) patch[key] = dto[key];
     }

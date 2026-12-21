@@ -34,6 +34,9 @@ const STALE_ALERT_CHOICES: Array<{ min: number; label: string }> = [
   { min: 360, label: '6 tiếng' },
 ];
 
+/** Số trứng mỗi nồi — ô CHỌN, cùng lý do với mốc cảnh báo. Trần 20 khớp `@Max(20)` ở server. */
+const EGG_PER_POT_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20];
+
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) =>
     c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;',
@@ -155,6 +158,11 @@ export function TablePage({
     ? STALE_ALERT_CHOICES
     : [...STALE_ALERT_CHOICES, { min: saved, label: `${saved} phút` }].sort((a, b) => a.min - b.min);
   const on = s.table_ordering_enabled;
+  const eggOn = s.auto_egg_enabled;
+  const eggPer = s.auto_egg_per_pot;
+  const eggChoices = EGG_PER_POT_CHOICES.includes(eggPer)
+    ? EGG_PER_POT_CHOICES
+    : [...EGG_PER_POT_CHOICES, eggPer].sort((a, b) => a - b);
 
   return (
     <div className="cd-stack">
@@ -234,6 +242,42 @@ export function TablePage({
               onChange={(v) => {
                 const m = Number(v);
                 void setNow({ stale_unpaid_alert_min: m }, { stale_unpaid_alert_min: saved }, m === 0 ? 'Đã tắt cảnh báo bàn' : 'Đã lưu mốc cảnh báo bàn');
+              }}
+              full
+            />
+          </div>
+        </CdRow>
+      </CdSection>
+
+      <CdSection label="Món tự thêm">
+        <CdRow
+          title="Trứng vịt lộn theo nồi lẩu"
+          sub={eggOn ? `Mỗi nồi Set Lẩu tự thêm ${eggPer} quả vào giỏ` : 'Đang tắt'}
+          info={'Nhân viên gọi món nhóm "Set Lẩu" cho bàn ăn tại chỗ thì giỏ tự có thêm món "Trứng vịt lộn", tính tiền theo bảng giá. Thêm nồi thì thêm trứng, bỏ nồi thì bớt trứng. Nhân viên tự sửa số trứng thì máy giữ đúng số đó. Khách tự gọi bằng QR, mang về và đặt online không tự thêm.'}
+        >
+          <Switch
+            label="Trứng vịt lộn theo nồi lẩu"
+            on={eggOn}
+            onChange={(v) =>
+              void setNow(
+                { auto_egg_enabled: v },
+                { auto_egg_enabled: !v },
+                v ? 'Đã BẬT tự thêm trứng vịt lộn' : 'Đã TẮT tự thêm trứng vịt lộn',
+              )
+            }
+          />
+        </CdRow>
+        <CdRow title="Số quả mỗi nồi" dim={!eggOn}>
+          <div className="cd-row__c--dd">
+            <Dropdown
+              ariaLabel="Số quả trứng mỗi nồi"
+              sheetTitle="Số quả trứng mỗi nồi"
+              value={String(eggPer)}
+              neutralValue={String(eggPer)}
+              options={eggChoices.map((n) => ({ value: String(n), label: `${n} quả` }))}
+              onChange={(v) => {
+                const n = Number(v);
+                void setNow({ auto_egg_per_pot: n }, { auto_egg_per_pot: eggPer }, `Đã lưu: ${n} quả mỗi nồi`);
               }}
               full
             />

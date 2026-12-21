@@ -8,6 +8,13 @@ import { api, extractError } from '../lib/api.ts';
 import { dayMonHetXuongCuoi, filterMenuBySearch } from '../lib/menu-search.ts';
 import { menuThumbUrl } from '../lib/menu-thumb.ts';
 import { pickAutoItem } from '../lib/auto-items.ts';
+import {
+  AUTO_EGG_TABLE_KINDS,
+  autoEggGroupCodes,
+  autoEggTargetQty,
+  pickAutoEggItem,
+  type AutoEggControl,
+} from '@order/schemas';
 import { useToast } from './Toast.tsx';
 import { useConfirm } from './ConfirmDialog.tsx';
 import { Icon } from './ui/Icon.tsx';
@@ -213,6 +220,11 @@ export function BulkOrderModal({
   const [group, setGroup] = useState<string>('');
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<Map<string, CartLine>>(new Map());
+  /* Trứng vịt lộn tự thêm — REF chứ không state: các hàm sửa giỏ deps rỗng (xem chú thích ở
+     `addToCart`) phải đọc/ghi được mà không đổi identity. `eggIdRef` = id món trứng trong menu,
+     `eggCtlRef` = máy còn đang giữ số trứng theo số nồi hay nhân viên đã tự quản. */
+  const eggIdRef = useRef<string | null>(null);
+  const eggCtlRef = useRef<AutoEggControl>('auto');
   const [submitting, setSubmitting] = useState(false);
   const [editingNote, setEditingNote] = useState<string | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
@@ -272,6 +284,22 @@ export function BulkOrderModal({
       .finally(() => setLoading(false));
   }, [toast]);
 
+  /* Trứng vịt lộn tự thêm theo nồi lẩu (2026-12-21) — luật ở `@order/schemas/auto-egg.ts`.
+     Nạp công tắc RIÊNG, không gộp vào `Promise.all` của menu: lỗi ở đây chỉ được làm mất tính
+     năng phụ (coi như tắt), không được làm hỏng cả màn gọi món. Chế độ gom giỏ (`onCollect`,
+     màn Hoá đơn tự do) không có bàn nào để mà "ăn lẩu tại chỗ" nên không nạp. */
+  const [eggCfg, setEggCfg] = useState<{ enabled: boolean; per_pot: number } | null>(null);
+  const eggTableOk = !onCollect && AUTO_EGG_TABLE_KINDS.includes(tableKind);
+  useEffect(() => {
+    if (!eggTableOk) return;
+    let alive = true;
+    api
+      .get<{ data: { enabled: boolean; per_pot: number } }>('/orders/auto-egg-config')
+      .then((r) => { if (alive) setEggCfg(r.data.data); })
+      .catch(() => { /* coi như tắt — xem chú thích trên */ });
+    return () => { alive = false; };
+  }, [eggTableOk]);
+
   // Lookup helpers — dynamic groups (sau khi import file user có tới 30+ nhóm tự tạo)
   const groupMap = useMemo(() => new Map(groupList.map((g) => [g.code, g])), [groupList]);
   const labelOf = useCallback(
@@ -327,6 +355,8 @@ export function BulkOrderModal({
      hai cái ref — không hàm nào đọc state trực tiếp. Giữ nguyên tính chất đó khi sửa sau này. */
   const addToCart = useCallback((item: MenuItem) => {
     if (item.is_out_of_stock) return;
+    // Nhân viên tự chọn trứng → từ giờ họ quản dòng trứng, máy thôi tính theo số nồi.
+    if (item.id === eggIdRef.current) eggCtlRef.current = 'manual';
     setCart((prev) => {
       const next = new Map(prev);
       const existing = next.get(item.id);
@@ -352,6 +382,8 @@ export function BulkOrderModal({
   }, []);
 
   const updateQty = useCallback((id: string, delta: number) => {
+    // Nhân viên tự +/− hay bỏ dòng trứng → giữ đúng số họ đặt (kể cả bỏ hẳn), máy thôi tính.
+    if (id === eggIdRef.current) eggCtlRef.current = 'manual';
     setCart((prev) => {
       const next = new Map(prev);
       const line = next.get(id);
@@ -401,7 +433,11 @@ export function BulkOrderModal({
       cancelLabel: 'Giữ lại',
       variant: 'danger',
     });
-    if (ok) setCart(new Map());
+    if (ok) {
+      // Giỏ trắng = bắt đầu lại từ đầu: trứng lại đi theo số nồi như lúc mới mở màn.
+      eggCtlRef.current = 'auto';
+      setCart(new Map());
+    }
   };
 
   const setNote = useCallback((id: string, note: string) => {
@@ -413,6 +449,48 @@ export function BulkOrderModal({
       return next;
     });
   }, []);
+
+  /* Giữ dòng trứng = số quả mỗi nồi × tổng số nồi lẩu trong giỏ, chừng nào `eggCtlRef` còn
+     'auto'. Effect chứ không nhét vào `addToCart`/`updateQty`: số nồi đổi từ nhiều đường (lưới,
+     giỏ, bớt về 0 rồi xác nhận bỏ), gom về MỘT chỗ nhìn giỏ sau cùng thì không đường nào lọt.
+     Chỉ `setCart` khi số khác đi, nên không lặp vô hạn. */
+  const eggItem = useMemo(() => pickAutoEggItem(menu), [menu]);
+  eggIdRef.current = eggItem?.id ?? null;
+  const potGroupCodes = useMemo(() => autoEggGroupCodes(groupList), [groupList]);
+  const eggActive = eggTableOk && !!eggCfg?.enabled && (eggCfg?.per_pot ?? 0) > 0;
+  const eggWarnedRef = useRef(false);
+  useEffect(() => {
+    if (!eggActive || !eggCfg) return;
+    const pots = Array.from(cart.values())
+      .filter((l) => potGroupCodes.includes(l.menu_item.group))
+      .reduce((s, l) => s + l.qty, 0);
+    const target = autoEggTargetQty(eggCtlRef.current, pots, eggCfg.per_pot);
+    if (target === null) return;
+    // Bảng giá không có món trứng: không có gì để thêm. Báo một lần để chủ quán biết vì sao.
+    if (!eggItem) {
+      if (target > 0 && !eggWarnedRef.current) {
+        eggWarnedRef.current = true;
+        toast.push('info', 'Không tìm thấy món "Trứng vịt lộn" trong bảng giá, chưa thêm trứng cho khách');
+      }
+      return;
+    }
+    const cur = cart.get(eggItem.id)?.qty ?? 0;
+    if (cur === target) return;
+    if (eggItem.is_out_of_stock && target > cur) {
+      if (!eggWarnedRef.current) {
+        eggWarnedRef.current = true;
+        toast.push('info', 'Hết trứng vịt lộn, chưa thêm cho khách');
+      }
+      return;
+    }
+    setCart((prev) => {
+      const next = new Map(prev);
+      const line = next.get(eggItem.id);
+      if (target === 0) next.delete(eggItem.id);
+      else next.set(eggItem.id, line ? { ...line, qty: target } : { menu_item: eggItem, qty: target, note: '' });
+      return next;
+    });
+  }, [cart, eggActive, eggCfg, eggItem, potGroupCodes, toast]);
 
   /** Mở ô ghi chú từ lưới. Tách ra thành callback ổn định vì là prop của `MenuCard` (memo). */
   const openNoteFor = useCallback((id: string) => setNoteFor(id), []);
