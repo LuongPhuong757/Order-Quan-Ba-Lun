@@ -237,7 +237,9 @@ export function App() {
                 đã 8 mục, thêm mục thứ 9 là bóp nhỏ tất cả trên điện thoại (cùng lý do đã để
                 Thống kê truy cập ngoài nav). Đường vào là nút ở khối "Ngân hàng đã báo về" của
                 màn Lịch sử — đúng chỗ người ta đang đứng khi thấy một con số đáng ngờ. */}
-            <Route element={<RoleGate allow={['admin']} />}>
+            {/* 2026-12-21: mở cho role Báo cáo — xem + map khoản tiền (gán đơn, khớp lần trả NCC).
+                Khoản "ngoài quán" (tiền riêng của chủ) API tự ẩn với report. */}
+            <Route element={<RoleGate allow={['admin', 'report']} />}>
               <Route path="/admin/bank-ledger" element={<BankLedgerPage />} />
             </Route>
 

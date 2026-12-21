@@ -149,8 +149,10 @@ type DetailProps = {
   /** Tiền ra chưa rõ → chọn lần trả NCC. */
   onAssignNcc: () => void;
   onClearNcc: () => void;
-  onOutside: () => void;
-  onUnOutside: () => void;
+  /** Không truyền = người xem không được quyết khoản nào là tiền riêng (role Báo cáo, 2026-12-21)
+   *  → ẩn nút "Không phải tiền quán" / "Chi ngoài quán" / "Bỏ đánh dấu". */
+  onOutside?: () => void;
+  onUnOutside?: () => void;
 };
 
 /** Ngày giờ đầy đủ "16/11/2026 · 21:42". */
@@ -214,7 +216,7 @@ function PhanNgoai({ row, act }: { row: LedgerRow; act: Act }) {
         <span className="wh-ban__v">Không phải tiền của quán</span>
         {c && <span className="wh-ban__m">{c.by_name ? `${c.by_name} đánh dấu` : 'Đã đánh dấu'} lúc {ddmmhh(c.at)}</span>}
       </div>
-      <button type="button" className="wh-btn2" onClick={act.onUnOutside}>Bỏ đánh dấu</button>
+      {act.onUnOutside && <button type="button" className="wh-btn2" onClick={act.onUnOutside}>Bỏ đánh dấu</button>}
     </>
   );
 }
@@ -247,7 +249,7 @@ function PhanNcc({ row, act }: { row: LedgerRow; act: Act }) {
         <span className="wh-ban__m">Không khớp được lần trả NCC nào cùng tài khoản, cùng số tiền</span>
       </div>
       <button type="button" className="wh-btn" onClick={act.onAssignNcc}>Gán vào lần trả NCC</button>
-      <button type="button" className="wh-btn2" onClick={act.onOutside}>Chi ngoài quán</button>
+      {act.onOutside && <button type="button" className="wh-btn2" onClick={act.onOutside}>Chi ngoài quán</button>}
     </>
   );
 }
@@ -266,7 +268,7 @@ function PhanBan({ row, act }: { row: LedgerRow; act: Act }) {
           <span className="wh-ban__m">Tiền đã về nhưng chưa biết của bàn nào</span>
         </div>
         <button type="button" className="wh-btn" onClick={onAssign}>Gán vào đơn</button>
-        <button type="button" className="wh-btn2" onClick={act.onOutside}>Không phải tiền quán</button>
+        {act.onOutside && <button type="button" className="wh-btn2" onClick={act.onOutside}>Không phải tiền quán</button>}
       </>
     );
   }

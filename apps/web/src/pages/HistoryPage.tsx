@@ -1178,7 +1178,9 @@ export function HistoryPage() {
                 </button>
               </div>
             ) : <span />}
-            {canSeeReconcile && (
+            {/* Sổ ngân hàng mở cho cả role Báo cáo (2026-12-21) — `canSeeStats` = admin + report.
+                Khối đối chiếu / chuyển sang nợ bên dưới vẫn theo `canSeeReconcile` (chỉ admin). */}
+            {canSeeStats && (
               <a className="ls-wh" href="/admin/bank-ledger">
                 <Icon name="chuyen-khoan" size={18} />
                 Sổ webhook ngân hàng ›

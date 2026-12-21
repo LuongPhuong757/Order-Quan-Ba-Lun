@@ -21,6 +21,7 @@ import { api, extractError } from '../lib/api.ts';
 import { BankAssignDialog } from '../components/BankAssignDialog.tsx';
 import { useConfirm } from '../components/ConfirmDialog.tsx';
 import { useToast } from '../components/Toast.tsx';
+import { useAuth } from '../lib/auth-context.tsx';
 import { presetRange, rangeLabel, vnDayIso, type DayRange } from '../lib/date-range.ts';
 import { DAY_SCREEN, PRESET_LABEL, detectPreset } from '../lib/time-presets.ts';
 import { dayHeading, groupByDay, tail4, vnd } from '../lib/so-tien.ts';
@@ -89,6 +90,8 @@ export function BankLedgerPage() {
   const [nccFor, setNccFor] = useState<LedgerRow | null>(null);
   const confirm = useConfirm();
   const toast = useToast();
+  const { user } = useAuth();
+  const laBaoCao = user?.role === 'report';
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -216,8 +219,10 @@ export function BankLedgerPage() {
       onUnassign={() => void unassign(r)}
       onAssignNcc={() => setNccFor(r)}
       onClearNcc={() => void clearNcc(r)}
-      onOutside={() => void markOutside(r)}
-      onUnOutside={() => void lam(r, 'delete', 'outside', 'Đã bỏ đánh dấu')}
+      // Role Báo cáo map được nhưng KHÔNG quyết khoản nào là tiền riêng của chủ (chốt 2026-12-21);
+      // API cũng chặn hai route này (AdminGuard), đây chỉ để khỏi hiện nút bấm vào là báo lỗi.
+      onOutside={laBaoCao ? undefined : () => void markOutside(r)}
+      onUnOutside={laBaoCao ? undefined : () => void lam(r, 'delete', 'outside', 'Đã bỏ đánh dấu')}
     />
   );
 
