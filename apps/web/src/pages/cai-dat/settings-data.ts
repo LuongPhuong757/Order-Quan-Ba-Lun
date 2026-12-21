@@ -58,6 +58,10 @@ export type StoreSettingsMap = {
   stale_unpaid_alert_min: number;
   /** M7.D-15 — khách tự gọi món tại bàn, mặc định tắt. */
   table_ordering_enabled: boolean;
+  /** Tự thêm trứng vịt lộn khi nhân viên gọi món nhóm Set Lẩu (2026-12-21). Mặc định tắt. */
+  auto_egg_enabled: boolean;
+  /** Số quả trứng mỗi nồi lẩu. */
+  auto_egg_per_pot: number;
 };
 
 export type OrderingStatus = {
