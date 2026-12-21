@@ -219,6 +219,17 @@ export class OrdersController {
     return { data: { threshold_min: stale_unpaid_alert_min, items } };
   }
 
+  /** GET /orders/auto-egg-config — công tắc "trứng vịt lộn tự thêm theo nồi lẩu" (2026-12-21).
+   *
+   * Cũng phải khai TRƯỚC route có tham số động, cùng lý do với 'open-count'.
+   * Màn gọi món của MỌI nhân viên phải đọc được, mà `/admin/settings` bị AdminGuard chặn — nên
+   * lộ đúng 2 giá trị cần dùng ở đây, không lộ cả bảng cài đặt. */
+  @Get('auto-egg-config')
+  async autoEggConfig() {
+    const { auto_egg_enabled, auto_egg_per_pot } = await this.settings.readAll();
+    return { data: { enabled: auto_egg_enabled, per_pot: auto_egg_per_pot } };
+  }
+
   /** GET /orders/kitchen-count — số món đang chờ bếp làm (cột "Đã order"), cho badge nav dưới.
    *
    * Cũng phải khai TRƯỚC route có tham số động, cùng lý do với 'open-count'.

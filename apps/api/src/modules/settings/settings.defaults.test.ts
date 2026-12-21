@@ -50,4 +50,10 @@ describe('Mặc định có HẬU QUẢ TRỰC TIẾP với khách — đổi l�
   it('table_ordering_enabled = false', () => {
     expect(SETTINGS_DEFAULTS_MAP.table_ordering_enabled).toBe(false);
   });
+
+  /** Trứng vịt lộn tự thêm (2026-12-21) mặc định TẮT: bật sẵn là deploy tự cộng tiền vào bill. */
+  it('auto_egg_enabled = false, auto_egg_per_pot = 5', () => {
+    expect(SETTINGS_DEFAULTS_MAP.auto_egg_enabled).toBe(false);
+    expect(SETTINGS_DEFAULTS_MAP.auto_egg_per_pot).toBe(5);
+  });
 });
