@@ -137,6 +137,32 @@ menu.{$DOMAIN} {
     encode zstd gzip
 }
 
+# ─── MCP cho Claude: mcp.<domain> (2026-12-21, M8) ──────────────────────────
+# Bản sao block mcp.dev trong Caddyfile.dev. Upstream là TÊN CONTAINER ordbl_mcp (xem đầu file).
+# Header khác các block trên: MCP trả JSON + trang đăng nhập tự đặt CSP, không cần
+# Permissions-Policy camera/vị trí. Cert xin riêng theo tên → chưa có bản ghi DNS cho mcp.<domain>
+# thì chỉ tên này lỗi cert, trang khách/admin/menu vẫn chạy.
+mcp.{$DOMAIN} {
+    log {
+        output stdout
+        format console
+    }
+
+    reverse_proxy ordbl_mcp:3002 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        X-Robots-Tag "noindex, nofollow"
+    }
+
+    encode zstd gzip
+}
+
 # ─── Site khác dùng chung Caddy này ─────────────────────────────────────────
 # Container Caddy này KHÔNG chỉ phục vụ Quán Bà Lùn — trên VPS còn ứng dụng khác
 # (ui2spec.pro.vn / genspec) trỏ qua đây. Trước đây các block đó được thêm TAY thẳng
