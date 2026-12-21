@@ -701,7 +701,8 @@ export class DeliveriesService {
     const [purchased, paid] = await Promise.all([
       // Chỉ phiếu ĐÃ DUYỆT vào công nợ — cùng điều kiện với `PaymentsService.balances()`.
       sumOf(mgr.getRepository(SupplierDelivery), 'd', 'total_amount', "d.status = 'CONFIRMED'"),
-      sumOf(mgr.getRepository(SupplierPayment), 'p', 'amount'),
+      // Chỉ lần trả ĐÃ DUYỆT — nháp của role Báo cáo chưa trừ nợ (2026-12-21).
+      sumOf(mgr.getRepository(SupplierPayment), 'p', 'amount', "p.status = 'CONFIRMED'"),
     ]);
     return Number(supplier?.opening_balance ?? 0) + purchased - paid;
   }

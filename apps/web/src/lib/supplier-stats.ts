@@ -59,6 +59,11 @@ export type TraTienRow = {
   paid_from_label: string | null;
   note: string | null;
   created_by_name: string;
+  /** Nháp chờ duyệt (2026-12-21) — chỉ có trong danh sách `pending=only`. API cũ không trả. */
+  status?: 'CONFIRMED' | 'PENDING_REVIEW';
+  created_by_user_id?: string | null;
+  /** Sổ webhook đã khớp một khoản tiền ra ngân hàng với lần trả này. */
+  bank_matched?: boolean;
 };
 
 const DAY_MS = 24 * 3600 * 1000;

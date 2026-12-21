@@ -20,6 +20,7 @@ import { DateField } from '../components/ui/Calendar.tsx';
 import { upperUnit } from '../lib/text-case.ts';
 import { buildLedger, snapshotDrift, type LedgerRow } from '../lib/supplier-ledger.ts';
 import { PaymentDialog } from './SupplierPaymentDialog.tsx';
+import { daVaoSo, type TrangThaiTra } from '../lib/payment-draft.ts';
 
 // Hộp ghi/sửa lần trả đã tách sang file riêng (2026-10-15) — export lại để chỗ cũ vẫn import ở đây.
 export { PaymentDialog };
@@ -47,6 +48,9 @@ export type BalanceDetail = Balance & {
     created_at?: number;
   }>;
   counted_payments: Array<{ id: string; date: string; amount: number; method: string }>;
+  /** Lần trả NHÁP đang chờ duyệt (2026-12-21) — KHÔNG nằm trong `paid`/`balance`. API cũ không có. */
+  pending_paid?: number;
+  pending_count?: number;
 };
 
 export type Payment = {
@@ -61,6 +65,10 @@ export type Payment = {
   created_by_name: string;
   /** Giờ ghi lần trả (ms), API trả thẳng cột entity. */
   created_at?: number;
+  /** `PENDING_REVIEW` = NHÁP của role Báo cáo, chưa trừ nợ (2026-12-21). Lọc bằng `daVaoSo`. */
+  status?: TrangThaiTra;
+  created_by_user_id?: string | null;
+  approved_by_name?: string | null;
 };
 
 const vnd = (n: number) => n.toLocaleString('vi-VN');
@@ -105,7 +113,9 @@ export function SupplierBalancePanel({
         api.get<{ data: { items: Payment[] } }>(`/suppliers/${supplierId}/payments`),
       ]);
       setBalance(b.data.data);
-      setPayments(p.data.data.items);
+      // Chỉ lần trả đã vào sổ (2026-12-21): sổ này cộng dồn ra cột Dư — nháp chưa duyệt không được
+      // trừ trước. Nháp nằm ở màn chi tiết NCC / tab Chuyển khoản.
+      setPayments(daVaoSo(p.data.data.items));
     } catch (err) {
       toast.push('error', extractError(err).message);
     }
